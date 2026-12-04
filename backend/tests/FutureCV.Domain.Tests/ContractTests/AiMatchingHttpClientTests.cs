@@ -267,6 +267,74 @@ public class AiMatchingHttpClientTests
         Assert.Contains("503", warningLog);
     }
 
+    [Fact]
+    public async Task RecommendJobsAsync_SendsHeadersAndDeserializesResponse()
+    {
+        HttpRequestMessage? captured = null;
+        var json = """
+        {
+            "total_evaluated": 2,
+            "recommended_jobs": [
+                {
+                    "rank": 1,
+                    "job_id": "job-1",
+                    "match_result": {
+                        "match_score": 90,
+                        "matched_skills": ["React"],
+                        "missing_skills": ["Docker"],
+                        "match_explanation": "Phù hợp cao."
+                    }
+                },
+                {
+                    "rank": 2,
+                    "job_id": "job-2",
+                    "match_result": {
+                        "match_score": 40,
+                        "matched_skills": [],
+                        "missing_skills": ["Java"],
+                        "match_explanation": "Thiếu kỹ năng."
+                    }
+                }
+            ],
+            "meta": {
+                "algorithm_version": "matching-v0",
+                "contract_version": "match-result-v1",
+                "llm_invoked": false,
+                "explanation_mode": "deterministic"
+            }
+        }
+        """;
+
+        var handler = new DelegatingMockHandler((req, _) =>
+        {
+            captured = req;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        var client = CreateClient(handler, new AiServiceOptions { ApiKey = "test-key" });
+        var request = new AiJobRecommendRequest(
+            Cv: new AiStructuredCvDto(Skills: ["React"]),
+            Jobs:
+            [
+                new AiJobRecommendItemDto("job-1", new AiStructuredJobDto(Title: "React Dev")),
+                new AiJobRecommendItemDto("job-2", new AiStructuredJobDto(Title: "Java Dev"))
+            ]);
+
+        var result = await client.RecommendJobsAsync(request, correlationId: "corr-rec-1");
+
+        Assert.True(result.IsSuccess);
+        Assert.NotNull(captured);
+        Assert.Equal("http://localhost:8000/api/v1/jobs/recommend", captured!.RequestUri!.ToString());
+        Assert.Equal("test-key", captured.Headers.GetValues("X-Internal-API-Key").First());
+        Assert.Equal("corr-rec-1", captured.Headers.GetValues("X-Correlation-ID").First());
+        Assert.Equal(2, result.Data!.TotalEvaluated);
+        Assert.Equal("job-1", result.Data.RecommendedJobs[0].JobId);
+        Assert.Equal(90, result.Data.RecommendedJobs[0].MatchResult.MatchScore);
+    }
+
     private sealed class TestLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
     {
         public List<string> LoggedMessages { get; } = new();

@@ -76,6 +76,21 @@ export const JobCard = memo(function JobCard({
                 TOP
               </span>
             ) : null}
+            {job.matchRate != null && (
+              <span
+                title={job.matchExplanation || undefined}
+                className={cn(
+                  "rounded px-1.5 py-0.2 text-[10px] font-bold",
+                  job.matchRate >= 75
+                    ? "bg-success/15 text-success"
+                    : job.matchRate >= 50
+                      ? "bg-gold/15 text-gold"
+                      : "bg-surface-low text-ink-muted",
+                )}
+              >
+                Phù hợp {job.matchRate}%
+              </span>
+            )}
           </div>
 
           <h3 className="line-clamp-1 text-label font-semibold text-navy transition-colors group-hover:text-gold mt-0.5">

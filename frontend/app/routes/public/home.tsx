@@ -20,7 +20,9 @@ import {
 } from "@tabler/icons-react";
 import { JobCard } from "~/components/shared/JobCard";
 import { useJobList } from "~/features/candidate/hooks/useJobList";
+import { useJobSuggestions } from "~/features/candidate/hooks/useJobSuggestions";
 import { useJobMasterData } from "~/features/candidate/hooks/useJobMasterData";
+import { useAuthStore } from "~/stores/useAuthStore";
 import { JobSearchBar } from "~/features/candidate/components/job-list/JobSearchBar";
 import { formatNumber } from "~/utils";
 import type { Job } from "~/features/candidate/types";
@@ -90,6 +92,8 @@ const AnimatedJobCard = memo(function AnimatedJobCard({
 export default function HomePage() {
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
+  const user = useAuthStore((s) => s.user);
+  const isCandidate = user?.role === "candidate";
   const { data: masterData, isLoading: loadingMasterData } = useJobMasterData();
   const [activeChip, setActiveChip] = useState<string | null>(null);
   const [page, setPage] = useState(1);
@@ -142,11 +146,26 @@ export default function HomePage() {
     return found?.id;
   }, [activeChip, masterData]);
 
-  const { data: featuredJobs } = useJobList({
+  const suggestionsQuery = useJobSuggestions({
     locationId: activeLocationId,
     page,
     pageSize: 8,
   });
+
+  const jobListQuery = useJobList({
+    locationId: activeLocationId,
+    page,
+    pageSize: 8,
+  });
+
+  const usePersonalizedData =
+    isCandidate && !suggestionsQuery.isError && suggestionsQuery.data != null;
+  const featuredJobs = usePersonalizedData ? suggestionsQuery.data : jobListQuery.data;
+  const isLoadingFeatured = isCandidate
+    ? suggestionsQuery.isLoading || (suggestionsQuery.isError && jobListQuery.isLoading)
+    : jobListQuery.isLoading;
+  const isAiPersonalized = Boolean(usePersonalizedData && suggestionsQuery.data?.isAiPersonalized);
+  const personalizedCvTitle = usePersonalizedData ? suggestionsQuery.data?.cvTitle : null;
 
   return (
     <div>
@@ -223,11 +242,22 @@ export default function HomePage() {
           <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
             <div className="flex items-center gap-3 flex-wrap">
               <h2 className="text-headline-md font-bold text-navy">
-                Việc làm hấp dẫn
+                {isAiPersonalized ? "Việc làm gợi ý cho bạn" : "Việc làm hấp dẫn"}
               </h2>
-              <span className="flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-label-sm font-semibold text-gold">
-                <IconSparkles size={14} /> Đề xuất bởi FutureAI
-              </span>
+              {isAiPersonalized ? (
+                <span className="flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-label-sm font-semibold text-gold">
+                  <IconSparkles size={14} /> Đề xuất bởi FutureAI theo CV
+                  {personalizedCvTitle ? `: ${personalizedCvTitle}` : ""}
+                </span>
+              ) : usePersonalizedData ? (
+                <span className="flex items-center gap-1.5 rounded-full border border-navy/15 bg-navy/5 px-3 py-1 text-label-sm font-semibold text-navy">
+                  Gợi ý theo hồ sơ
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 rounded-full border border-border-strong bg-surface-low px-3 py-1 text-label-sm font-semibold text-ink-muted">
+                  Việc làm mới nhất
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-4">
@@ -290,10 +320,37 @@ export default function HomePage() {
 
           {/* Hint bar */}
           {showHint && (
-            <div className="mb-6 flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50/70 px-4 py-2.5 text-label-sm text-navy">
-              <div className="flex items-center gap-2">
-                <span className="text-base">💡</span>
-                <span>Gợi ý: Di chuột vào tiêu đề việc làm để xem thêm thông tin chi tiết</span>
+            <div className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-blue-100 bg-blue-50/70 px-4 py-2.5 text-label-sm text-navy">
+              <div className="flex items-center gap-2 flex-wrap">
+                {isAiPersonalized ? (
+                  <>
+                    <IconSparkles size={15} className="text-gold shrink-0" />
+                    <span>
+                      Danh sách đang được xếp hạng theo mức độ phù hợp với CV
+                      {personalizedCvTitle ? ` "${personalizedCvTitle}"` : " của bạn"}.
+                    </span>
+                  </>
+                ) : isCandidate ? (
+                  <>
+                    <IconSparkles size={15} className="text-navy shrink-0" />
+                    <span>
+                      Tải lên CV để bật gợi ý việc làm cá nhân hóa bằng FutureAI.{" "}
+                      <Link to="/candidate/cvs" className="font-semibold text-gold underline hover:text-navy">
+                        Quản lý CV
+                      </Link>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <IconSparkles size={15} className="text-navy shrink-0" />
+                    <span>
+                      <Link to="/login" className="font-semibold text-gold underline hover:text-navy">
+                        Đăng nhập
+                      </Link>{" "}
+                      và tải CV để nhận gợi ý việc làm cá nhân hóa bằng FutureAI.
+                    </span>
+                  </>
+                )}
               </div>
               <button
                 type="button"
@@ -310,9 +367,16 @@ export default function HomePage() {
           <div className="flex flex-col items-stretch gap-5 lg:flex-row">
             {/* Left: Cards Grid */}
             <div className="grid w-full flex-1 grid-cols-1 gap-3 sm:grid-cols-2">
-              {(featuredJobs?.items ?? []).map((job, i) => (
-                <AnimatedJobCard key={job.id} job={job} index={i} />
-              ))}
+              {isLoadingFeatured
+                ? Array.from({ length: 8 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className="h-[116px] w-full animate-pulse rounded-xl border border-border-subtle bg-surface-low"
+                    />
+                  ))
+                : (featuredJobs?.items ?? []).map((job, i) => (
+                    <AnimatedJobCard key={job.id} job={job} index={i} />
+                  ))}
             </div>
 
             {/* Right: Vertical Banner */}

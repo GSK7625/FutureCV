@@ -8,6 +8,7 @@ import { fetcher } from "~/lib/fetcher";
 import type {
   ApiJobDetail,
   ApiJobListItem,
+  ApiJobSuggestionItem,
   ApiPaged,
   ApplyJobRequest,
   ApplyJobResponse,
@@ -16,6 +17,8 @@ import type {
   JobFilters,
   JobListResult,
   JobMasterData,
+  JobSuggestionFilters,
+  JobSuggestionsResult,
   LookupOption,
 } from "../types";
 import { DEMO_JOBS, filterDemoJobs, DEMO_MASTER_DATA } from "../mocks/jobs.mock";
@@ -26,6 +29,7 @@ export { DEMO_JOBS, DEMO_MASTER_DATA };
 
 export interface IJobService {
   list(filters: JobFilters, signal?: AbortSignal): Promise<JobListResult>;
+  suggestions(filters: JobSuggestionFilters, signal?: AbortSignal): Promise<JobSuggestionsResult>;
   detail(id: string, signal?: AbortSignal): Promise<Job>;
   apply(jobId: string, req: ApplyJobRequest): Promise<ApplyJobResponse>;
   previewMatch(jobId: string, cvId?: string, signal?: AbortSignal): Promise<JobMatchPreviewResponse>;
@@ -84,6 +88,39 @@ export function mapJobListItem(j: ApiJobListItem): Job {
     hot: isRecent(j.createdAt, 3),
     skills: j.requiredSkills ?? [],
     viewCount: j.viewCount,
+  };
+}
+
+export function mapJobSuggestion(j: ApiJobSuggestionItem): Job {
+  const createdAt = j.createdAt ?? new Date().toISOString();
+  return {
+    id: j.id,
+    companyId: j.companyId,
+    title: j.title,
+    company: j.companyName,
+    companyLogo: j.companyLogoUrl ?? undefined,
+    location: j.locationName ?? "Toàn quốc",
+    salaryMin: j.salaryMin != null ? toMillions(j.salaryMin) : null,
+    salaryMax: j.salaryMax != null ? toMillions(j.salaryMax) : null,
+    salaryRawMin: j.salaryMin,
+    salaryRawMax: j.salaryMax,
+    salaryCurrency: j.salaryCurrency ?? "VND",
+    jobType: j.employmentTypeName ?? "",
+    experience: expLabel(j.experienceYearsMin ?? null, j.experienceYearsMax ?? null),
+    experienceYearsMin: j.experienceYearsMin ?? null,
+    experienceYearsMax: j.experienceYearsMax ?? null,
+    categories: j.categoryName ? [j.categoryName] : [],
+    categoryName: j.categoryName ?? undefined,
+    level: j.levelName ?? undefined,
+    postedAt: createdAt,
+    deadline: j.deadline ?? undefined,
+    hot: j.createdAt ? isRecent(j.createdAt, 3) : false,
+    skills: j.matchedSkills ?? [],
+    matchRate: j.matchScore,
+    matchExplanation: j.matchExplanation,
+    matchedSkills: j.matchedSkills ?? [],
+    missingSkills: j.missingSkills ?? [],
+    isAiRecommended: j.isAiRecommended ?? false,
   };
 }
 
@@ -218,6 +255,40 @@ export function jobService(): IJobService {
           };
         },
       );
+    },
+
+    suggestions: async (filters, signal) => {
+      const params = new URLSearchParams();
+      if (filters.locationId) params.set("locationId", filters.locationId);
+      if (filters.cvId) params.set("cvId", filters.cvId);
+      if (filters.page != null) params.set("pageIndex", String(filters.page));
+      if (filters.pageSize != null) params.set("pageSize", String(filters.pageSize));
+      const qs = params.toString();
+
+      const res = await fetcher<ApiPaged<ApiJobSuggestionItem>>(
+        `/api/candidate/jobs/suggestions${qs ? `?${qs}` : ""}`,
+        {
+          method: "GET",
+          auth: true,
+          signal,
+          timeoutMs: 90_000,
+        },
+      );
+
+      const firstItem = res.items[0];
+      return {
+        items: res.items.map(mapJobSuggestion),
+        total: res.totalCount,
+        page: res.pageIndex,
+        pageSize: res.pageSize,
+        totalPages: res.totalPages,
+        hasPreviousPage: res.hasPreviousPage,
+        hasNextPage: res.hasNextPage,
+        isDemoFallback: false,
+        isAiPersonalized: res.items.some((item) => Boolean(item.isAiRecommended)),
+        cvId: firstItem?.cvId ?? null,
+        cvTitle: firstItem?.cvTitle ?? null,
+      };
     },
 
     detail: (id, signal) =>

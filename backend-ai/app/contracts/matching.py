@@ -285,3 +285,86 @@ class CandidateRankResponse(BaseModel):
         if self.meta.contract_version is None:
             self.meta.contract_version = MATCH_RESULT_CONTRACT_VERSION
         return self
+
+
+class JobRecommendItem(BaseModel):
+    """Job posting representation in bulk job recommendation request."""
+
+    job_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=256,
+        description="Unique job posting identifier (1 to 256 characters)",
+    )
+    job: StructuredJob = Field(description="Target structured job posting")
+
+    @field_validator("job_id")
+    @classmethod
+    def validate_job_id(cls, v: str) -> str:
+        """Strip whitespace and enforce non-empty identifier."""
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("job_id cannot be empty or whitespace only")
+        return stripped
+
+
+class JobRecommendRequest(BaseModel):
+    """Request to evaluate and rank multiple Jobs for a single candidate CV."""
+
+    cv: StructuredCv = Field(description="Candidate's structured CV")
+    jobs: list[JobRecommendItem] = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="List of jobs to evaluate and rank (1 to 100)",
+    )
+    cv_source: CvSourceType = Field(
+        default="unknown",
+        description="Origin of CV data (uploaded_cv, web_cv, profile_fallback, or unknown)",
+    )
+    cv_pages: list[CvPageReference] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Per-page extracted PDF texts for verbatim page-number verification",
+    )
+
+    @model_validator(mode="after")
+    def validate_unique_job_ids(self) -> "JobRecommendRequest":
+        """Reject recommendation requests containing duplicate job IDs."""
+        seen_ids: set[str] = set()
+        duplicates: list[str] = []
+        for item in self.jobs:
+            jid = item.job_id
+            if jid in seen_ids:
+                duplicates.append(jid)
+            seen_ids.add(jid)
+
+        if duplicates:
+            raise ValueError(f"Duplicate job_id found in recommendation request: {list(set(duplicates))}")
+        return self
+
+
+class RecommendedJobItem(BaseModel):
+    """Recommended job entry with match result and rank position."""
+
+    rank: int = Field(description="Ordinal position (1-based, 1 is best match)")
+    job_id: str = Field(description="Job posting identifier")
+    match_result: MatchResult = Field(description="Underlying match result")
+
+
+class JobRecommendResponse(BaseModel):
+    """Response containing recommended jobs sorted descending by match score."""
+
+    total_evaluated: int = Field(description="Number of jobs evaluated")
+    recommended_jobs: list[RecommendedJobItem] = Field(description="Jobs sorted by MatchScore descending")
+    meta: ResponseMeta = Field(
+        default_factory=lambda: ResponseMeta(contract_version=MATCH_RESULT_CONTRACT_VERSION),
+        description="Execution metadata",
+    )
+
+    @model_validator(mode="after")
+    def _ensure_contract_version(self) -> "JobRecommendResponse":
+        """Ensure JobRecommendResponse provenance is stamped with MATCH_RESULT_CONTRACT_VERSION."""
+        if self.meta.contract_version is None:
+            self.meta.contract_version = MATCH_RESULT_CONTRACT_VERSION
+        return self

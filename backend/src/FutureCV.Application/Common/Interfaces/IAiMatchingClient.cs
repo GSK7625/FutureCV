@@ -19,6 +19,14 @@ public interface IAiMatchingClient
         string? correlationId = null,
         CancellationToken cancellationToken = default);
 
+    Task<ServiceResult<AiJobRecommendResponse>> RecommendJobsAsync(
+        AiJobRecommendRequest request,
+        string? correlationId = null,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(ServiceResult.Failure<AiJobRecommendResponse>(
+            "Job recommendation endpoint is not implemented by this client.",
+            ServiceErrorType.Infrastructure));
+
     Task<ServiceResult<AiMatchingConfigDto>> GetMatchingConfigAsync(
         string? correlationId = null,
         CancellationToken cancellationToken = default)

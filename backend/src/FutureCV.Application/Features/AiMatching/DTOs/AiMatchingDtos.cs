@@ -208,6 +208,16 @@ public sealed record AiCandidateRankRequest(
     [property: JsonPropertyName("job")] AiStructuredJobDto Job,
     [property: JsonPropertyName("candidates")] List<AiCandidateItemDto> Candidates);
 
+public sealed record AiJobRecommendItemDto(
+    [property: JsonPropertyName("job_id")] string JobId,
+    [property: JsonPropertyName("job")] AiStructuredJobDto Job);
+
+public sealed record AiJobRecommendRequest(
+    [property: JsonPropertyName("cv")] AiStructuredCvDto Cv,
+    [property: JsonPropertyName("jobs")] List<AiJobRecommendItemDto> Jobs,
+    [property: JsonPropertyName("cv_source"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CvSource = null,
+    [property: JsonPropertyName("cv_pages"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<AiCvPageReferenceDto>? CvPages = null);
+
 // =============================================================================
 // AI Matching Engine Response Contracts (v1)
 // Aligned with Python FastAPI MatchResult / ResponseMeta / ErrorResponse
@@ -349,6 +359,36 @@ public sealed record AiCandidateRankResponse
         this.JobTitle = JobTitle;
         this.TotalEvaluated = TotalEvaluated;
         this.RankedCandidates = RankedCandidates ?? [];
+        this.Meta = Meta ?? new AiResponseMetaDto();
+    }
+}
+
+public sealed record AiRecommendedJobItemDto(
+    [property: JsonPropertyName("rank")] int Rank,
+    [property: JsonPropertyName("job_id")] string JobId,
+    [property: JsonPropertyName("match_result")] AiMatchResultDto MatchResult);
+
+public sealed record AiJobRecommendResponse
+{
+    [JsonPropertyName("total_evaluated")]
+    public int TotalEvaluated { get; init; }
+
+    [JsonPropertyName("recommended_jobs")]
+    public List<AiRecommendedJobItemDto> RecommendedJobs { get; init; } = [];
+
+    [JsonPropertyName("meta")]
+    public AiResponseMetaDto Meta { get; init; } = new();
+
+    public AiJobRecommendResponse() { }
+
+    [JsonConstructor]
+    public AiJobRecommendResponse(
+        int TotalEvaluated,
+        List<AiRecommendedJobItemDto>? RecommendedJobs = null,
+        AiResponseMetaDto? Meta = null)
+    {
+        this.TotalEvaluated = TotalEvaluated;
+        this.RecommendedJobs = RecommendedJobs ?? [];
         this.Meta = Meta ?? new AiResponseMetaDto();
     }
 }

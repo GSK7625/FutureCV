@@ -428,6 +428,172 @@ public class AiMatchingHttpClient : IAiMatchingClient
         }
     }
 
+    public async Task<ServiceResult<AiJobRecommendResponse>> RecommendJobsAsync(
+        AiJobRecommendRequest request,
+        string? correlationId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveCorrelationId = !string.IsNullOrWhiteSpace(correlationId)
+            ? correlationId
+            : Guid.NewGuid().ToString("N");
+
+        try
+        {
+            const string requestUri = "api/v1/jobs/recommend";
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, requestUri);
+
+            var apiKey = !string.IsNullOrWhiteSpace(_options.ApiKey)
+                ? _options.ApiKey
+                : _configuration["AiService:ApiKey"];
+
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                httpRequest.Headers.Add(InternalApiKeyHeader, apiKey);
+            }
+
+            httpRequest.Headers.Add(CorrelationIdHeader, effectiveCorrelationId);
+
+            var jsonPayload = JsonSerializer.Serialize(request, _jsonOptions);
+            httpRequest.Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+
+            _logger.LogInformation(
+                "Calling AI Job Recommendation Service at {Endpoint} for {JobCount} jobs [CorrelationId: {CorrelationId}]",
+                requestUri,
+                request.Jobs.Count,
+                effectiveCorrelationId);
+
+            var stopwatch = Stopwatch.StartNew();
+            using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+            stopwatch.Stop();
+            var durationMs = stopwatch.ElapsedMilliseconds;
+
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (response.IsSuccessStatusCode)
+            {
+                if (string.IsNullOrWhiteSpace(responseBody))
+                {
+                    _logger.LogError(
+                        "AI Job Recommendation Service returned empty response body in {DurationMs}ms [CorrelationId: {CorrelationId}]",
+                        durationMs,
+                        effectiveCorrelationId);
+                    return ServiceResult.Failure<AiJobRecommendResponse>(
+                        "AI job recommendation service returned an empty response.",
+                        ServiceErrorType.Infrastructure);
+                }
+
+                AiJobRecommendResponse? recommendResult;
+                try
+                {
+                    recommendResult = JsonSerializer.Deserialize<AiJobRecommendResponse>(responseBody, _jsonOptions);
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogError(
+                        ex,
+                        "AI Job Recommendation Service returned malformed JSON body at {Endpoint} [CorrelationId: {CorrelationId}]",
+                        requestUri,
+                        effectiveCorrelationId);
+                    return ServiceResult.Failure<AiJobRecommendResponse>(
+                        "Failed to parse response from AI job recommendation service.",
+                        ServiceErrorType.Infrastructure);
+                }
+
+                if (recommendResult == null)
+                {
+                    _logger.LogError(
+                        "AI Job Recommendation Service returned null payload at {Endpoint} [CorrelationId: {CorrelationId}]",
+                        requestUri,
+                        effectiveCorrelationId);
+                    return ServiceResult.Failure<AiJobRecommendResponse>(
+                        "Failed to parse response from AI job recommendation service.",
+                        ServiceErrorType.Infrastructure);
+                }
+
+                _logger.LogInformation(
+                    "AI Job Recommendation succeeded: Evaluated {TotalEvaluated} jobs in {DurationMs}ms at {Endpoint} [CorrelationId: {CorrelationId}]",
+                    recommendResult.TotalEvaluated,
+                    durationMs,
+                    requestUri,
+                    effectiveCorrelationId);
+
+                return ServiceResult.Success(recommendResult);
+            }
+
+            string? errorCode = null;
+            string? errorMessage = null;
+            if (!string.IsNullOrWhiteSpace(responseBody))
+            {
+                try
+                {
+                    var errorObj = JsonSerializer.Deserialize<AiErrorResponseDto>(responseBody, _jsonOptions);
+                    errorCode = errorObj?.ErrorCode;
+                    errorMessage = errorObj?.Message;
+                }
+                catch
+                {
+                    // Fallback if error body is not standard AiErrorResponseDto
+                }
+            }
+
+            _logger.LogWarning(
+                "AI Job Recommendation Service returned HTTP {StatusCode}, ErrorCode={ErrorCode} in {DurationMs}ms at {Endpoint} [CorrelationId: {CorrelationId}]",
+                (int)response.StatusCode,
+                errorCode ?? "N/A",
+                durationMs,
+                requestUri,
+                effectiveCorrelationId);
+
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                return ServiceResult.Failure<AiJobRecommendResponse>(
+                    "Internal authentication to AI service failed.",
+                    ServiceErrorType.Unauthorized);
+            }
+
+            if (response.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity ||
+                response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                return ServiceResult.Failure<AiJobRecommendResponse>(
+                    errorMessage ?? "Invalid job recommendation request parameters.",
+                    ServiceErrorType.Validation);
+            }
+
+            return ServiceResult.Failure<AiJobRecommendResponse>(
+                $"AI service returned error status ({response.StatusCode}).",
+                ServiceErrorType.Infrastructure);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError(
+                "AI Job Recommendation Service request timed out [CorrelationId: {CorrelationId}]",
+                effectiveCorrelationId);
+            return ServiceResult.Failure<AiJobRecommendResponse>(
+                "AI job recommendation service request timed out.",
+                ServiceErrorType.Infrastructure);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(
+                ex,
+                "Network exception occurred while connecting to AI Job Recommendation Service [CorrelationId: {CorrelationId}]",
+                effectiveCorrelationId);
+            return ServiceResult.Failure<AiJobRecommendResponse>(
+                "Unable to connect to AI job recommendation service.",
+                ServiceErrorType.Infrastructure);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Unexpected error during AI Job Recommendation Service invocation [CorrelationId: {CorrelationId}]",
+                effectiveCorrelationId);
+            return ServiceResult.Failure<AiJobRecommendResponse>(
+                "An unexpected error occurred during AI job recommendation.",
+                ServiceErrorType.Infrastructure);
+        }
+    }
+
     public async Task<ServiceResult<AiMatchingConfigDto>> GetMatchingConfigAsync(
         string? correlationId = null,
         CancellationToken cancellationToken = default)
