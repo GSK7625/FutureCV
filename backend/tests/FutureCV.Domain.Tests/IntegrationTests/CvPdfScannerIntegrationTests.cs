@@ -427,4 +427,106 @@ public class CvPdfScannerIntegrationTests
         // 3. Project had empty name -> omitted, NOT named "Project"
         Assert.Empty(structuredDto.Projects);
     }
+
+    [Fact]
+    public async Task UpdateStructuredCvDataAsync_PreservesPages_AndRevertFromPlainTextRestoresViaAi()
+    {
+        using var context = CreateDbContext();
+        var userId = Guid.NewGuid();
+        var candidate = new Candidate { Id = Guid.NewGuid(), UserId = userId, FullName = "Editor User" };
+        var cv = new CandidateCv { Id = Guid.NewGuid(), CandidateId = candidate.Id, Title = "CV", Source = "Upload", ParseStatus = "Parsed" };
+        var initialPages = new List<CvPageTextDto> { new(1, "Page 1 original text", "text") };
+        var initialData = new StructuredCvDataDto(
+            FullName: "Original Name",
+            Email: "orig@example.com",
+            Phone: "0900000000",
+            Summary: "Initial summary",
+            Skills: ["C#"],
+            Experiences: [],
+            Educations: [],
+            Projects: [],
+            Certificates: ["AWS"],
+            Pages: initialPages
+        );
+        context.AddRange(candidate, cv);
+        context.CvParsers.Add(new CvParser
+        {
+            CvId = cv.Id,
+            RawText = "Plain extracted PDF text content",
+            ParsedDataJson = JsonSerializer.Serialize(initialData),
+            ModelVersion = "AI-v1",
+            ParsedAt = DateTime.UtcNow,
+            IsVerifiedByUser = false
+        });
+        await context.SaveChangesAsync();
+
+        var aiClient = new TestAiCvClient
+        {
+            TextHandler = raw => Task.FromResult(ServiceResult.Success(new FastApiCvAnalysisResponseDto(
+                StructuredCv: new FastApiStructuredCvDto(
+                    FullName: "Restored Name",
+                    Email: "restored@example.com",
+                    Phone: "0911111111",
+                    CareerSummary: "Restored summary",
+                    Skills: ["C#", ".NET"],
+                    WorkExperience: [],
+                    Education: [],
+                    Certificates: ["AZ-900"],
+                    Projects: [],
+                    Technologies: []),
+                CvScore: 88,
+                Strengths: ["Good"],
+                Weaknesses: [],
+                ImprovementSuggestions: [],
+                RawText: raw)))
+        };
+        var service = new CandidateService(context, new TestFileStorage(), new TestIdentityService(), aiClient, NullLogger<CandidateService>.Instance);
+
+        var updatedData = new StructuredCvDataDto(
+            FullName: "Edited Name",
+            Email: "edited@example.com",
+            Phone: "0922222222",
+            Summary: "Edited summary",
+            Skills: ["React", "TypeScript"],
+            Experiences: [],
+            Educations: [],
+            Projects: [],
+            Certificates: ["Meta Frontend"],
+            Pages: null
+        );
+
+        // Act: Update preserves Pages and marks IsVerifiedByUser
+        var updateRes = await service.UpdateStructuredCvDataAsync(userId, cv.Id, new UpdateStructuredCvDataRequest(updatedData));
+        Assert.True(updateRes.IsSuccess);
+        Assert.True(updateRes.Data!.IsVerifiedByUser);
+        Assert.NotNull(updateRes.Data.Data.Pages);
+        Assert.Single(updateRes.Data.Data.Pages!);
+
+        // Act: AnalyzeCvAsync uses edited content when IsVerifiedByUser == true
+        string? analyzedText = null;
+        aiClient.TextHandler = raw =>
+        {
+            analyzedText = raw;
+            return Task.FromResult(ServiceResult.Success(new FastApiCvAnalysisResponseDto(
+                StructuredCv: new FastApiStructuredCvDto("Restored Name", "restored@example.com", "0911111111", "Restored summary", ["C#", ".NET"], [], [], ["AZ-900"], [], []),
+                CvScore: 88,
+                Strengths: ["Good"],
+                Weaknesses: [],
+                ImprovementSuggestions: [],
+                RawText: raw)));
+        };
+        var analyzeRes = await service.AnalyzeCvAsync(userId, cv.Id);
+        Assert.True(analyzeRes.IsSuccess);
+        Assert.NotNull(analyzedText);
+        Assert.Contains("Edited Name", analyzedText!);
+        Assert.Contains("TypeScript", analyzedText!);
+
+        // Act: Revert from plain-text RawText re-extracts via AI without corrupting JSON
+        var revertRes = await service.RevertStructuredCvDataAsync(userId, cv.Id);
+        Assert.True(revertRes.IsSuccess);
+        Assert.False(revertRes.Data!.IsVerifiedByUser);
+        Assert.Equal("Restored Name", revertRes.Data.Data.FullName);
+        Assert.NotNull(revertRes.Data.Data.Pages);
+        Assert.Single(revertRes.Data.Data.Pages!);
+    }
 }

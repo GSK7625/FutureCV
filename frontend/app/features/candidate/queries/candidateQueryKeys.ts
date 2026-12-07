@@ -14,6 +14,7 @@ export const candidateQueryKeys = {
     all: ["candidate", "cvs"] as const,
     detail: (id: string) => ["candidate", "cvs", "detail", id] as const,
     analysis: (id: string) => ["candidate", "cvs", "analysis", id] as const,
+    structuredData: (id: string) => ["candidate", "cvs", "structured-data", id] as const,
   },
   applications: {
     all: ["candidate", "applications"] as const,

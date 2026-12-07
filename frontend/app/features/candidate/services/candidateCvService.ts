@@ -9,7 +9,10 @@ import { fetcher } from "~/lib/fetcher";
 import type { CvResponse } from "../types";
 import type {
   CvAnalysisResponse,
+  CvStructuredDataResponse,
+  StructuredCvDataDto,
   UpdateCvTitleRequest,
+  UpdateStructuredCvDataRequest,
 } from "../types/cv.types";
 
 export const candidateCvService = {
@@ -103,6 +106,38 @@ export const candidateCvService = {
    */
   async analyze(id: string): Promise<CvAnalysisResponse> {
     return fetcher<CvAnalysisResponse>(`/api/candidate/cvs/${id}/analyze`, {
+      method: "POST",
+      auth: true,
+      timeoutMs: 90_000,
+    });
+  },
+
+  // ── Structured Data (AI CV Extraction) ──────────────────────────────────────
+
+  /** GET /api/candidate/cvs/{id}/structured-data — Lấy dữ liệu trích xuất từ CV */
+  async getStructuredData(id: string, signal?: AbortSignal): Promise<CvStructuredDataResponse> {
+    return fetcher<CvStructuredDataResponse>(`/api/candidate/cvs/${id}/structured-data`, {
+      method: "GET",
+      auth: true,
+      signal,
+    });
+  },
+
+  /** PUT /api/candidate/cvs/{id}/structured-data — Lưu chỉnh sửa dữ liệu trích xuất */
+  async updateStructuredData(
+    id: string,
+    data: StructuredCvDataDto,
+  ): Promise<CvStructuredDataResponse> {
+    return fetcher<CvStructuredDataResponse>(`/api/candidate/cvs/${id}/structured-data`, {
+      method: "PUT",
+      auth: true,
+      body: { data } satisfies UpdateStructuredCvDataRequest,
+    });
+  },
+
+  /** POST /api/candidate/cvs/{id}/structured-data/revert — Khôi phục dữ liệu trích xuất gốc */
+  async revertStructuredData(id: string): Promise<CvStructuredDataResponse> {
+    return fetcher<CvStructuredDataResponse>(`/api/candidate/cvs/${id}/structured-data/revert`, {
       method: "POST",
       auth: true,
       timeoutMs: 90_000,

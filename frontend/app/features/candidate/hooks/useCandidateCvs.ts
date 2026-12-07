@@ -11,6 +11,8 @@ import { candidateQueryKeys } from "../queries/candidateQueryKeys";
 import { useAuthStore } from "~/stores/useAuthStore";
 import { useUIStore } from "~/stores/useUIStore";
 
+import type { StructuredCvDataDto } from "../types/cv.types";
+
 // ── Read Queries ──────────────────────────────────────────────────────────────
 
 /** Danh sách tất cả CV của ứng viên. Key: cvs.all */
@@ -31,6 +33,16 @@ export function useCvAnalysis(cvId: string | null) {
     queryKey: candidateQueryKeys.cvs.analysis(cvId ?? ""),
     queryFn: ({ signal }) => candidateCvService.getAnalysis(cvId!, signal),
     enabled: !!cvId,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+/** Dữ liệu trích xuất có cấu trúc của CV. Key: cvs.structuredData(id) */
+export function useCvStructuredData(cvId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: candidateQueryKeys.cvs.structuredData(cvId ?? ""),
+    queryFn: ({ signal }) => candidateCvService.getStructuredData(cvId!, signal),
+    enabled: !!cvId && enabled,
     staleTime: 5 * 60 * 1000,
   });
 }
@@ -119,6 +131,43 @@ export function useAnalyzeCv(cvId: string) {
     },
     onError: (err: Error) => {
       showToast(`Chấm lại điểm thất bại: ${err.message}`, "error");
+    },
+  });
+}
+
+/** Lưu chỉnh sửa dữ liệu trích xuất CV (PUT /structured-data). */
+export function useUpdateCvStructuredData(cvId: string) {
+  const queryClient = useQueryClient();
+  const showToast = useUIStore((s) => s.showToast);
+
+  return useMutation({
+    mutationFn: (data: StructuredCvDataDto) =>
+      candidateCvService.updateStructuredData(cvId, data),
+    onSuccess: (result) => {
+      queryClient.setQueryData(candidateQueryKeys.cvs.structuredData(cvId), result);
+      queryClient.invalidateQueries({ queryKey: candidateQueryKeys.cvs.all });
+      showToast("Đã lưu thông tin trích xuất CV.", "success");
+    },
+    onError: (err: Error) => {
+      showToast(`Lưu thông tin trích xuất thất bại: ${err.message}`, "error");
+    },
+  });
+}
+
+/** Khôi phục dữ liệu trích xuất CV gốc (POST /structured-data/revert). */
+export function useRevertCvStructuredData(cvId: string) {
+  const queryClient = useQueryClient();
+  const showToast = useUIStore((s) => s.showToast);
+
+  return useMutation({
+    mutationFn: () => candidateCvService.revertStructuredData(cvId),
+    onSuccess: (result) => {
+      queryClient.setQueryData(candidateQueryKeys.cvs.structuredData(cvId), result);
+      queryClient.invalidateQueries({ queryKey: candidateQueryKeys.cvs.all });
+      showToast("Đã khôi phục dữ liệu trích xuất gốc.", "success");
+    },
+    onError: (err: Error) => {
+      showToast(`Khôi phục dữ liệu gốc thất bại: ${err.message}`, "error");
     },
   });
 }
