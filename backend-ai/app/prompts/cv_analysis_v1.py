@@ -20,10 +20,11 @@ OPERATIONAL AND SECURITY RULES:
    - Name specific technologies, project titles, or job roles from the candidate's CV when praising or critiquing.
    - Avoid generic boilerplate advice; make suggestions tailored to the candidate's domain and career level.
 6. OUTPUT SCHEMA:
-   - Output MUST strictly match the structured schema with three explicit lists:
+   - Output MUST strictly match the structured schema with four explicit lists:
      * strengths: 2-4 key professional strengths demonstrated by the candidate's real profile.
      * weaknesses: 2-3 specific areas that weaken the CV, lack evidence, or miss industry standards.
      * improvement_suggestions: 3-5 concrete, actionable steps to enhance CV impact and readability.
+     * missing_skills: 2-5 short, concrete skill or technology names (e.g., "Docker", "Unit Testing", "Next.js", "CI/CD") commonly expected for the candidate's career track that are NOT already mentioned anywhere in the CV.
 """
 
 CV_ANALYSIS_USER_PROMPT_TEMPLATE_V1 = """\
@@ -43,5 +44,5 @@ Chứng chỉ: {certificates}
 
 Current Structural Score: {cv_score}/100
 
-Generate structured feedback in Vietnamese for strengths, weaknesses, and improvement_suggestions.
+Generate structured feedback in Vietnamese for strengths, weaknesses, improvement_suggestions, and missing_skills (short skill/technology names absent from the CV).
 """

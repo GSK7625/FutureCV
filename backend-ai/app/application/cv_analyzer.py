@@ -15,6 +15,7 @@ from app.contracts.cv import (
 from app.contracts.cv_analysis import CvAnalysisResponse, CvPageText
 from app.core.config import Settings, get_settings
 from app.core.exceptions import DocumentParsingError
+from app.domain.cv.normalization import normalize_skill
 from app.domain.cv.scoring import evaluate_cv_quality
 from app.observability.logging import correlation_id_ctx, get_logger
 from app.ports.document_parser import DocumentParserPort
@@ -41,6 +42,10 @@ class CvQualitativeFeedback(BaseModel):
     improvement_suggestions: list[str] = Field(
         default_factory=list,
         description="Actionable improvement suggestions",
+    )
+    missing_skills: list[str] = Field(
+        default_factory=list,
+        description="Recommended complementary skills missing from the CV",
     )
 
 
@@ -319,6 +324,7 @@ class CvAnalyzerService:
                 strengths=[],
                 weaknesses=[],
                 improvement_suggestions=[],
+                missing_skills=[],
             )
 
         # 5. Merge deterministic and qualitative feedback independently, preserving order and deduplicating
@@ -331,13 +337,38 @@ class CvAnalyzerService:
             structural_eval.improvement_suggestions + qualitative_feedback.improvement_suggestions
         )
 
+        # Exclude any skill already present in candidate CV (alias-aware) and cap at 6 suggestions
+        existing_skill_norms: set[str] = set()
+        raw_existing_skills = list(structured_cv.skills) + list(structured_cv.technologies)
+        for proj in structured_cv.projects:
+            raw_existing_skills.extend(proj.technologies)
+        for existing in raw_existing_skills:
+            norm = normalize_skill(existing)
+            if norm:
+                existing_skill_norms.add(norm)
+
+        merged_missing_skills: list[str] = []
+        seen_missing_norms: set[str] = set()
+        for skill in qualitative_feedback.missing_skills + structural_eval.missing_skills:
+            cleaned = skill.strip()
+            if not cleaned:
+                continue
+            norm = normalize_skill(cleaned)
+            if not norm or norm in existing_skill_norms or norm in seen_missing_norms:
+                continue
+            seen_missing_norms.add(norm)
+            merged_missing_skills.append(cleaned)
+            if len(merged_missing_skills) >= 6:
+                break
+
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
         logger.info(
-            "Completed CV analysis (score=%d, strengths=%d, weaknesses=%d, elapsed=%.2fms)",
+            "Completed CV analysis (score=%d, strengths=%d, weaknesses=%d, missing_skills=%d, elapsed=%.2fms)",
             structural_eval.cv_score,
             len(merged_strengths),
             len(merged_weaknesses),
+            len(merged_missing_skills),
             elapsed_ms,
         )
 
@@ -356,6 +387,7 @@ class CvAnalyzerService:
             strengths=merged_strengths,
             weaknesses=merged_weaknesses,
             improvement_suggestions=merged_suggestions,
+            missing_skills=merged_missing_skills,
             meta=meta,
             raw_text=raw_text,
         )

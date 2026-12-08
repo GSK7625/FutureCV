@@ -110,7 +110,8 @@ public class CvPdfScannerIntegrationTests
                 Strengths: ["Strong technical foundation in .NET and PostgreSQL"],
                 Weaknesses: ["Could add more business impact metrics"],
                 ImprovementSuggestions: ["Include quantified results in project descriptions"],
-                RawText: "Raw CV text content for testing"
+                RawText: "Raw CV text content for testing",
+                MissingSkills: ["C#", "Unit Testing", "CI/CD"]
             ));
         }
 
@@ -202,6 +203,11 @@ public class CvPdfScannerIntegrationTests
         Assert.NotNull(evaluation);
         Assert.Equal(95, evaluation.CvScore);
         Assert.Contains("Strong technical foundation", evaluation.StrengthsJson);
+        var persistedMissing = JsonSerializer.Deserialize<List<string>>(evaluation.MissingSkillsJson);
+        Assert.NotNull(persistedMissing);
+        Assert.Contains("Unit Testing", persistedMissing!);
+        Assert.Contains("CI/CD", persistedMissing!);
+        Assert.DoesNotContain("C#", persistedMissing!); // Already in CV skills
     }
 
     [Fact]

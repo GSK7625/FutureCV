@@ -297,6 +297,11 @@ class MockLlmProvider(LlmPort):
                         "Bổ sung các kết quả định lượng cụ thể trong phần mô tả kinh nghiệm và dự án.",
                         "Làm rõ vai trò kỹ thuật chính trong các dự án công nghệ tiêu biểu.",
                     ],
+                    "missing_skills": [
+                        "Unit Testing",
+                        "Docker",
+                        "CI/CD",
+                    ],
                 }
             )
 

@@ -410,6 +410,12 @@ public class CandidateService : ICandidateService
                     };
                     _context.CvParsers.Add(parser);
 
+                    var aiMissingSkills = NormalizeSkillSuggestions(analysis.MissingSkills, structuredData.Skills);
+                    if (aiMissingSkills.Count == 0)
+                    {
+                        aiMissingSkills = EvaluateCvQuality(structuredData).MissingSkills;
+                    }
+
                     var evaluation = new CvEvaluation
                     {
                         CvId = cv.Id,
@@ -417,7 +423,7 @@ public class CandidateService : ICandidateService
                         StrengthsJson = JsonSerializer.Serialize(analysis.Strengths ?? []),
                         WeaknessesJson = JsonSerializer.Serialize(analysis.Weaknesses ?? []),
                         ImprovementsJson = JsonSerializer.Serialize(analysis.ImprovementSuggestions ?? []),
-                        MissingSkillsJson = "[]",
+                        MissingSkillsJson = JsonSerializer.Serialize(aiMissingSkills),
                         ModelVersion = "AI-v1",
                         GeneratedAt = DateTime.UtcNow
                     };
@@ -1034,7 +1040,8 @@ public class CandidateService : ICandidateService
                     strengths = aiResult.Data.Strengths ?? [];
                     weaknesses = aiResult.Data.Weaknesses ?? [];
                     improvements = aiResult.Data.ImprovementSuggestions ?? [];
-                    missingSkills = [];
+                    var aiMissingSkills = NormalizeSkillSuggestions(aiResult.Data.MissingSkills, data.Skills);
+                    missingSkills = aiMissingSkills.Count > 0 ? aiMissingSkills : EvaluateCvQuality(data).MissingSkills;
                     modelVersion = "AI-v1";
                     aiSuccess = true;
                 }
@@ -1454,7 +1461,73 @@ public class CandidateService : ICandidateService
 
         score = Math.Clamp(score, 0, 100);
 
+        missingSkills = SuggestMissingSkillsForProfile(data, validSkills);
+
         return (score, strengths, weaknesses, improvements, missingSkills);
+    }
+
+    private static List<string> NormalizeSkillSuggestions(
+        IEnumerable<string>? suggested,
+        IEnumerable<string>? existingSkills)
+    {
+        if (suggested is null) return [];
+
+        var existingSet = new HashSet<string>(
+            (existingSkills ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var skill in suggested)
+        {
+            var trimmed = skill?.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            if (existingSet.Contains(trimmed) || !seen.Add(trimmed)) continue;
+            result.Add(trimmed);
+            if (result.Count >= 6) break;
+        }
+
+        return result;
+    }
+
+    private static List<string> SuggestMissingSkillsForProfile(
+        StructuredCvDataDto data,
+        IReadOnlyCollection<string> validSkills)
+    {
+        var context = string.Join(" ", new[]
+        {
+            data.Summary ?? string.Empty,
+            string.Join(" ", validSkills),
+            string.Join(" ", data.Experiences.Select(e => $"{e.Position} {e.Description}")),
+            string.Join(" ", data.Projects.Select(p => $"{p.Name} {p.Technologies} {p.Description}"))
+        }).ToLowerInvariant();
+
+        var candidates = new List<string>();
+        if (context.Contains("react") || context.Contains("vue") || context.Contains("angular") ||
+            context.Contains("frontend") || context.Contains("front-end") || context.Contains("next.js"))
+        {
+            candidates.AddRange(["TypeScript", "Next.js", "Unit Testing", "Tailwind CSS", "Docker"]);
+        }
+        if (context.Contains(".net") || context.Contains("c#") || context.Contains("java") ||
+            context.Contains("python") || context.Contains("node") || context.Contains("backend") ||
+            context.Contains("back-end") || context.Contains("fastapi"))
+        {
+            candidates.AddRange(["Docker", "Unit Testing", "Redis", "PostgreSQL", "CI/CD"]);
+        }
+        if (candidates.Count == 0)
+        {
+            candidates.AddRange(["Git", "SQL", "Docker", "Unit Testing", "CI/CD"]);
+        }
+        else
+        {
+            candidates.AddRange(["Git", "SQL", "Docker", "Unit Testing", "CI/CD"]);
+        }
+
+        var normalized = NormalizeSkillSuggestions(candidates, validSkills);
+        return normalized.Take(5).ToList();
     }
 
     private static StructuredCvDataDto FallbackEmptyStructuredData() =>

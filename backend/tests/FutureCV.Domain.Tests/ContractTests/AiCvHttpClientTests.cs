@@ -72,6 +72,7 @@ public class AiCvHttpClientTests
             "strengths": ["Strong skills"],
             "weaknesses": [],
             "improvement_suggestions": [],
+            "missing_skills": ["Docker", "Unit Testing"],
             "raw_text": "Sample text"
         }
         """;
@@ -94,6 +95,8 @@ public class AiCvHttpClientTests
         var result = await client.AnalyzeTextAsync("My CV raw text", candidateId: "cand-1", correlationId: "corr-ai-cv-1");
 
         Assert.True(result.IsSuccess);
+        Assert.NotNull(result.Data!.MissingSkills);
+        Assert.Equal(["Docker", "Unit Testing"], result.Data.MissingSkills);
         Assert.NotNull(capturedRequest);
         Assert.True(capturedRequest.Headers.Contains("X-Internal-API-Key"));
         Assert.Equal("futurecv-demo-local-2026", capturedRequest.Headers.GetValues("X-Internal-API-Key").First());
