@@ -763,6 +763,14 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("EducationRequirement")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("EducationRequirementState")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<Guid?>("EmploymentTypeId")
                         .HasColumnType("uuid");
 
@@ -805,6 +813,16 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("PostedById")
                         .HasColumnType("uuid");
+
+                    b.Property<long>("RankingNextRunVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
+                    b.Property<long>("RankingPublishedVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
 
                     b.Property<string>("RejectionReason")
                         .HasColumnType("text");
@@ -867,6 +885,9 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTime?>("AiScoredAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime>("AppliedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -895,11 +916,23 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("JobId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("MatchAlgorithmVersion")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("MatchExplanation")
                         .HasColumnType("text");
 
                     b.Property<int?>("MatchScore")
                         .HasColumnType("integer");
+
+                    b.Property<string>("MatchScoreSource")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("MatchStatus")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<string>("MatchedSkillsJson")
                         .HasColumnType("text");
@@ -912,6 +945,9 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
 
                     b.Property<int?>("Rating")
                         .HasColumnType("integer");
+
+                    b.Property<string>("RequirementEvidenceJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("Status")
                         .IsRequired()

@@ -17,11 +17,16 @@ public class JobApplication : BaseEntity
     public string? EvaluationLabel { get; set; }
     public string? PrivateNotes { get; set; }
 
-    // Rule-based matching score & breakdown (P3-UC05, P4-UC03)
+    // Matching score & breakdown (rule-based and AI)
     public int? MatchScore { get; set; }
     public string? MatchExplanation { get; set; }
     public string? MatchedSkillsJson { get; set; }
     public string? MissingSkillsJson { get; set; }
+    public DateTime? AiScoredAt { get; set; }
+    public string? MatchScoreSource { get; set; }
+    public string? MatchAlgorithmVersion { get; set; }
+    public string? MatchStatus { get; set; }
+    public string? RequirementEvidenceJson { get; set; }
 
     public bool IsDeleted { get; set; } = false;
 
