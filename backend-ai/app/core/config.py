@@ -139,6 +139,9 @@ class Settings(BaseSettings):
     # Multimodal OCR Fallback
     enable_ocr_fallback: bool = Field(default=True, alias="ENABLE_OCR_FALLBACK")
     ocr_min_char_threshold: int = Field(default=50, alias="OCR_MIN_CHAR_THRESHOLD", ge=0, le=1000)
+    ocr_image_coverage_threshold: float = Field(default=0.45, alias="OCR_IMAGE_COVERAGE_THRESHOLD", ge=0.0, le=1.0)
+    ocr_image_page_max_chars: int = Field(default=300, alias="OCR_IMAGE_PAGE_MAX_CHARS", ge=0, le=5000)
+    ocr_render_dpi: int = Field(default=180, alias="OCR_RENDER_DPI", ge=72, le=300)
 
     @property
     def is_production(self) -> bool:
