@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using FluentValidation;
 using FutureCV.Application.Common.Interfaces;
@@ -25,11 +27,13 @@ public sealed class CareerAssistantService(
     IValidator<CreateCareerConversationRequest>? createValidator = null,
     IValidator<RenameCareerConversationRequest>? renameValidator = null,
     IValidator<ImportCareerConversationsRequest>? importValidator = null,
-    ILogger<CareerAssistantService>? logger = null) : ICareerAssistantService
+    ILogger<CareerAssistantService>? logger = null,
+    ICareerMatchCache? matchCache = null) : ICareerAssistantService
 {
     private const int MaxAiHistoryMessages = 20;
     private const string NoOfficialMatchNotice =
         "Lưu ý: Hệ thống hiện không có điểm Matching chính thức cho cặp CV và việc làm này. Nội dung tư vấn dưới đây chỉ dựa trên thông tin CV và mô tả công việc.";
+    private static readonly JsonSerializerOptions CacheKeyJsonOptions = new();
 
     private readonly IValidator<CreateCareerConversationRequest> _createValidator =
         createValidator ?? new CreateCareerConversationRequestValidator();
@@ -38,6 +42,7 @@ public sealed class CareerAssistantService(
     private readonly IValidator<ImportCareerConversationsRequest> _importValidator =
         importValidator ?? new ImportCareerConversationsRequestValidator();
     private readonly ILogger<CareerAssistantService> _logger = logger ?? NullLogger<CareerAssistantService>.Instance;
+    private readonly ICareerMatchCache _matchCache = matchCache ?? new InMemoryCareerMatchCache();
 
     public async Task<ServiceResult<CareerChatResponse>> ChatAsync(Guid userId, CareerChatRequest request, CancellationToken cancellationToken = default)
     {
@@ -97,6 +102,8 @@ public sealed class CareerAssistantService(
 
         AiStructuredCvDto? cvContext = null;
         AiStructuredCvDto? matchingCv = null;
+        string? matchingCvSource = null;
+        List<AiCvPageReferenceDto>? matchingCvPages = null;
         CareerCvEvaluationDto? cvEvaluationContext = null;
         if (effectiveCvId is Guid cvId)
         {
@@ -121,6 +128,8 @@ public sealed class CareerAssistantService(
                 cvEvaluationContext = await LoadCvEvaluationContextAsync(cvId, cancellationToken);
                 // Strip dedicated identity fields before calling AI Matching while preserving all matching evidence.
                 matchingCv = mapped with { FullName = null, Email = null, Phone = null };
+                matchingCvSource = AiMatchingMapper.ResolveCvSource(cv, isProfileFallback: false);
+                matchingCvPages = AiMatchingMapper.ToAiCvPages(data, matchingCvSource);
             }
             catch (JsonException)
             {
@@ -152,11 +161,12 @@ public sealed class CareerAssistantService(
         if (matchingCv is not null && matchingJob is not null)
         {
             (matchResult, matchingUnavailable) = await TryComputeMatchResultAsync(
-                matchingCv, matchingJob, effectiveCvId!.Value, effectiveJobId!.Value, cancellationToken);
+                matchingCv, matchingJob, effectiveCvId!.Value, effectiveJobId!.Value, matchingCvSource, matchingCvPages, cancellationToken);
         }
 
+        var normalizedIntent = string.IsNullOrWhiteSpace(request.Intent) ? null : request.Intent.Trim();
         var chatResult = await client.ChatAsync(
-            new(request.Message, historyForAi, new(cvContext, jobContext, matchResult, cvEvaluationContext)),
+            new(request.Message, historyForAi, new(cvContext, jobContext, matchResult, cvEvaluationContext), normalizedIntent),
             cancellationToken);
 
         if (!chatResult.IsSuccess || chatResult.Data is null || string.IsNullOrWhiteSpace(chatResult.Data.Reply))
@@ -464,11 +474,29 @@ public sealed class CareerAssistantService(
         AiStructuredJobDto job,
         Guid cvId,
         Guid jobId,
+        string? cvSource,
+        List<AiCvPageReferenceDto>? cvPages,
         CancellationToken cancellationToken)
     {
         try
         {
-            var response = await matchingClient.MatchAsync(new AiMatchRequest(cv, job), cancellationToken: cancellationToken);
+            AiMatchingConfigDto? activeConfig = null;
+            string? cacheKey = null;
+
+            var configResult = await matchingClient.GetMatchingConfigAsync(cancellationToken: cancellationToken);
+            if (configResult.IsSuccess && configResult.Data is not null)
+            {
+                activeConfig = configResult.Data;
+                cacheKey = BuildMatchCacheKey(cvId, cv, jobId, job, cvSource, cvPages, activeConfig);
+                if (_matchCache.TryGet(cacheKey, out var cachedResult) && cachedResult is not null)
+                {
+                    return (cachedResult, false);
+                }
+            }
+
+            var response = await matchingClient.MatchAsync(
+                new AiMatchRequest(cv, job, GenerateExplanation: false, CvSource: cvSource, CvPages: cvPages),
+                cancellationToken: cancellationToken);
             if (!response.IsSuccess || response.Data is null)
             {
                 _logger.LogWarning(
@@ -486,6 +514,13 @@ public sealed class CareerAssistantService(
                 return (null, true);
             }
 
+            if (cacheKey is not null && activeConfig is not null &&
+                (string.IsNullOrWhiteSpace(response.Data.Meta?.AlgorithmVersion) ||
+                 string.Equals(normalized.Meta.AlgorithmVersion, activeConfig.AlgorithmVersion, StringComparison.Ordinal)))
+            {
+                _matchCache.Store(cacheKey, normalized);
+            }
+
             return (normalized, false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -500,6 +535,36 @@ public sealed class CareerAssistantService(
                 cvId, jobId);
             return (null, true);
         }
+    }
+
+    private static string BuildMatchCacheKey(
+        Guid cvId,
+        AiStructuredCvDto cv,
+        Guid jobId,
+        AiStructuredJobDto job,
+        string? cvSource,
+        List<AiCvPageReferenceDto>? cvPages,
+        AiMatchingConfigDto config)
+    {
+        var canonicalJob = job with
+        {
+            RequiredSkills = job.RequiredSkills.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList(),
+            PreferredSkills = job.PreferredSkills.OrderBy(s => s, StringComparer.OrdinalIgnoreCase).ToList()
+        };
+        var payload = JsonSerializer.Serialize(new
+        {
+            cvId,
+            cv,
+            cvSource,
+            cvPages,
+            jobId,
+            job = canonicalJob,
+            config.AlgorithmVersion,
+            config.AlgorithmVariant,
+            config.SemanticMode,
+            config.ScoringConfigVersion
+        }, CacheKeyJsonOptions);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)));
     }
 
     private static AiMatchResultDto? NormalizeValidMatchResult(AiMatchResultDto result)

@@ -29,6 +29,11 @@ public sealed record CvProjectDto(
     string? Description,
     string? Technologies);
 
+public sealed record CvPageTextDto(
+    int PageNumber,
+    string Text,
+    string? ExtractionMethod = null);
+
 public sealed record StructuredCvDataDto(
     string FullName,
     string? Email,
@@ -38,7 +43,8 @@ public sealed record StructuredCvDataDto(
     List<CvExperienceDto> Experiences,
     List<CvEducationDto> Educations,
     List<CvProjectDto> Projects,
-    List<string>? Certificates = null);
+    List<string>? Certificates = null,
+    List<CvPageTextDto>? Pages = null);
 
 public sealed record CvStructuredDataResponse(
     Guid CvId,

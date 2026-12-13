@@ -134,7 +134,8 @@ public sealed record RecruiterApplicationListResponse(
     int? Rating,
     string? EvaluationLabel,
     int? MatchScore,
-    DateTime AppliedAt);
+    DateTime AppliedAt,
+    string? MatchStatus = null);
 
 public sealed record RecruiterApplicationDetailResponse(
     Guid Id,
@@ -159,7 +160,9 @@ public sealed record RecruiterApplicationDetailResponse(
     IReadOnlyList<string> MatchedSkills,
     IReadOnlyList<string> MissingSkills,
     DateTime AppliedAt,
-    IReadOnlyList<ApplicationStatusTimelineItem> Timeline);
+    IReadOnlyList<ApplicationStatusTimelineItem> Timeline,
+    string? MatchStatus = null,
+    IReadOnlyList<RequirementEvidenceItemDto>? RequirementEvidence = null);
 
 public sealed record EvaluateApplicationRequest(
     int Rating,
@@ -182,7 +185,8 @@ public sealed record PipelineCandidateCardResponse(
     string? CvFileUrl,
     int DaysInStage = 0,
     string StageAlert = "Normal",
-    DateTime? LastStatusChangedAt = null);
+    DateTime? LastStatusChangedAt = null,
+    string? MatchStatus = null);
 
 public sealed record PipelineStageResponse(
     string Stage,
@@ -217,7 +221,9 @@ public sealed record RankedCandidateDto(
     string? MatchExplanation,
     IReadOnlyList<string> MatchedSkills,
     IReadOnlyList<string> MissingSkills,
-    DateTime AppliedAt);
+    DateTime AppliedAt,
+    string? MatchStatus = null,
+    IReadOnlyList<RequirementEvidenceItemDto>? RequirementEvidence = null);
 
 public sealed record JobCandidateRankingResponse(
     Guid JobId,
@@ -262,6 +268,19 @@ public sealed record PipelineAnalyticsResponse(
 // Preview Match & Skill Gap DTOs (P4-UC01, P4-UC02)
 // -----------------------------------------------------------------------------
 
+public sealed record RequirementEvidenceItemDto(
+    string Requirement,
+    string Priority,
+    string Status,
+    string? Snippet = null,
+    string? Location = null,
+    int? Page = null,
+    string? SourceSection = null,
+    string CvSource = "unknown",
+    bool VerifiedFromPdf = false,
+    bool InSkillScore = false,
+    string? Note = null);
+
 public sealed record PreviewJobMatchRequest(
     Guid? CvId = null);
 
@@ -281,5 +300,8 @@ public sealed record JobMatchPreviewResponse(
     string? ProjectDomainRelevance = null,
     bool IsAiPreview = false,
     string? MatchSource = null,
-    AiMatchExplanationDto? ExplanationDetails = null);
+    AiMatchExplanationDto? ExplanationDetails = null,
+    string? MatchStatus = null,
+    string? MatchWarning = null,
+    IReadOnlyList<RequirementEvidenceItemDto>? RequirementEvidence = null);
 

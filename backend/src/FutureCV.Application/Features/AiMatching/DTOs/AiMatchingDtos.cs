@@ -127,6 +127,10 @@ public sealed record AiStructuredJobDto
     [JsonPropertyName("education_requirement")]
     public string? EducationRequirement { get; init; }
 
+    [JsonPropertyName("education_requirement_state")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EducationRequirementState { get; init; }
+
     [JsonPropertyName("location")]
     public string? Location { get; init; }
 
@@ -148,7 +152,8 @@ public sealed record AiStructuredJobDto
         string? EducationRequirement = null,
         string? Location = null,
         string? Salary = null,
-        string? EmploymentType = null)
+        string? EmploymentType = null,
+        string? EducationRequirementState = null)
     {
         this.Title = Title;
         this.Description = Description;
@@ -156,19 +161,48 @@ public sealed record AiStructuredJobDto
         this.PreferredSkills = PreferredSkills ?? [];
         this.MinimumExperienceYears = MinimumExperienceYears;
         this.EducationRequirement = EducationRequirement;
+        this.EducationRequirementState = EducationRequirementState;
         this.Location = Location;
         this.Salary = Salary;
         this.EmploymentType = EmploymentType;
     }
 }
 
+public sealed record AiCvPageReferenceDto(
+    [property: JsonPropertyName("page_number")] int PageNumber,
+    [property: JsonPropertyName("text")] string Text);
+
+public sealed record AiRequirementEvidenceDto(
+    [property: JsonPropertyName("requirement")] string Requirement,
+    [property: JsonPropertyName("priority")] string Priority,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("snippet")] string? Snippet = null,
+    [property: JsonPropertyName("location")] string? Location = null,
+    [property: JsonPropertyName("page")] int? Page = null,
+    [property: JsonPropertyName("source_section")] string? SourceSection = null,
+    [property: JsonPropertyName("cv_source")] string CvSource = "unknown",
+    [property: JsonPropertyName("verified_from_pdf")] bool VerifiedFromPdf = false,
+    [property: JsonPropertyName("in_skill_score")] bool InSkillScore = false,
+    [property: JsonPropertyName("note")] string? Note = null);
+
 public sealed record AiMatchRequest(
     [property: JsonPropertyName("cv")] AiStructuredCvDto Cv,
-    [property: JsonPropertyName("job")] AiStructuredJobDto Job);
+    [property: JsonPropertyName("job")] AiStructuredJobDto Job,
+    [property: JsonPropertyName("generate_explanation")] bool GenerateExplanation = true,
+    [property: JsonPropertyName("cv_source"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CvSource = null,
+    [property: JsonPropertyName("cv_pages"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<AiCvPageReferenceDto>? CvPages = null);
+
+public sealed record AiMatchingConfigDto(
+    [property: JsonPropertyName("algorithm_version")] string AlgorithmVersion,
+    [property: JsonPropertyName("algorithm_variant")] string? AlgorithmVariant = null,
+    [property: JsonPropertyName("semantic_mode")] string SemanticMode = "advisory",
+    [property: JsonPropertyName("scoring_config_version")] string ScoringConfigVersion = "default");
 
 public sealed record AiCandidateItemDto(
     [property: JsonPropertyName("candidate_id")] string CandidateId,
-    [property: JsonPropertyName("cv")] AiStructuredCvDto Cv);
+    [property: JsonPropertyName("cv")] AiStructuredCvDto Cv,
+    [property: JsonPropertyName("cv_source"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CvSource = null,
+    [property: JsonPropertyName("cv_pages"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<AiCvPageReferenceDto>? CvPages = null);
 
 public sealed record AiCandidateRankRequest(
     [property: JsonPropertyName("job")] AiStructuredJobDto Job,
@@ -192,7 +226,11 @@ public sealed record AiResponseMetaDto(
     [property: JsonPropertyName("llm_invoked")] bool? LlmInvoked = null,
     [property: JsonPropertyName("explanation_mode")] string? ExplanationMode = null,
     [property: JsonPropertyName("processing_time_ms")] double ProcessingTimeMs = 0.0,
-    [property: JsonPropertyName("correlation_id")] string CorrelationId = "-");
+    [property: JsonPropertyName("correlation_id")] string CorrelationId = "-",
+    [property: JsonPropertyName("semantic_similarity"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? SemanticSimilarity = null,
+    [property: JsonPropertyName("semantic_score"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SemanticScore = null,
+    [property: JsonPropertyName("semantic_mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SemanticMode = null,
+    [property: JsonPropertyName("semantic_available"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SemanticAvailable = null);
 
 public sealed record AiMatchStrengthDto(
     [property: JsonPropertyName("item")] string Item,
@@ -242,6 +280,9 @@ public sealed record AiMatchResultDto
     [JsonPropertyName("warning")]
     public string? Warning { get; init; }
 
+    [JsonPropertyName("requirement_evidence")]
+    public List<AiRequirementEvidenceDto> RequirementEvidence { get; init; } = [];
+
     [JsonPropertyName("meta")]
     public AiResponseMetaDto Meta { get; init; } = new();
 
@@ -259,7 +300,8 @@ public sealed record AiMatchResultDto
         AiMatchExplanationDto? ExplanationDetails = null,
         string? Status = null,
         string? Warning = null,
-        AiResponseMetaDto? Meta = null)
+        AiResponseMetaDto? Meta = null,
+        List<AiRequirementEvidenceDto>? RequirementEvidence = null)
     {
         this.MatchScore = MatchScore;
         this.MatchedSkills = MatchedSkills ?? [];
@@ -272,6 +314,7 @@ public sealed record AiMatchResultDto
         this.Status = Status;
         this.Warning = Warning;
         this.Meta = Meta ?? new AiResponseMetaDto();
+        this.RequirementEvidence = RequirementEvidence ?? [];
     }
 }
 

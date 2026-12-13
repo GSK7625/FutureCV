@@ -396,7 +396,7 @@ public class CandidateService : ICandidateService
                 if (aiResult.IsSuccess && aiResult.Data != null)
                 {
                     var analysis = aiResult.Data;
-                    var structuredData = FastApiCvMapper.ToStructuredCvDataDto(analysis.StructuredCv);
+                    var structuredData = FastApiCvMapper.ToStructuredCvDataDto(analysis.StructuredCv, analysis.Pages);
                     var structuredJson = JsonSerializer.Serialize(structuredData);
 
                     var parser = new CvParser
@@ -431,6 +431,16 @@ public class CandidateService : ICandidateService
                     _logger?.LogInformation(
                         "Automatically scanned and parsed CV {CvId} for candidate {CandidateId}. Score: {Score}",
                         cv.Id, candidate.Id, analysis.CvScore);
+
+                    if (analysis.Warnings is { Count: > 0 })
+                    {
+                        _logger?.LogWarning(
+                            "CV {CvId} parsed with {WarningCount} page extraction warning(s) (partial={PartialCount}, unreadable={UnreadableCount})",
+                            cv.Id,
+                            analysis.Warnings.Count,
+                            analysis.PartialPages?.Count ?? 0,
+                            analysis.UnreadablePages?.Count ?? 0);
+                    }
                 }
                 else
                 {
@@ -1253,7 +1263,7 @@ public class CandidateService : ICandidateService
 
     private static CvResponse MapToCvResponse(CandidateCv cv) => new(
         cv.Id, cv.CandidateId, cv.Title, cv.FileUrl, cv.FileType,
-        cv.FileSizeBytes, cv.IsPrimary, cv.CreatedAt);
+        cv.FileSizeBytes, cv.IsPrimary, cv.CreatedAt, cv.Source, cv.ParseStatus);
 
     private static CertificateResponse MapToCertificateResponse(Certificate c) => new(
         c.Id, c.Name, c.Organization, c.IssueDate, c.ExpirationDate, c.CredentialUrl, c.Description);
