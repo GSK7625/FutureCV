@@ -12,6 +12,7 @@ import {
   validateStatusReason,
 } from "./hrContracts.ts";
 import type { JobFormValues } from "../types/index.ts";
+import { formatEvidenceSourceLabel, getEvidenceStatusMeta } from "../../matching/evidenceUtils.ts";
 
 const validJob: JobFormValues = {
   title: "Frontend Developer",
@@ -30,6 +31,8 @@ const validJob: JobFormValues = {
   deadline: "2026-10-01",
   positionsCount: "2",
   skills: [{ skillId: "skill-1", isRequired: true }],
+  educationRequirementState: "unspecified",
+  educationRequirement: "",
 };
 
 test("builds employer job filters with backend parameter names", () => {
@@ -83,7 +86,34 @@ test("maps optional numeric and identifier fields to the backend DTO", () => {
     deadline: "2026-10-01T23:59:59",
     positionsCount: 2,
     skills: [{ skillId: "skill-1", isRequired: true }],
+    educationRequirementState: "unspecified",
+    educationRequirement: null,
   });
+});
+
+test("validates and maps three-state job education requirement", () => {
+  const missingLevelErrors = validateJobForm({
+    ...validJob,
+    educationRequirementState: "required",
+    educationRequirement: "",
+  });
+  assert.equal(missingLevelErrors.educationRequirement, "Vui lòng chọn bậc học vấn yêu cầu.");
+
+  const requiredReq = toJobRequest({
+    ...validJob,
+    educationRequirementState: "required",
+    educationRequirement: "undergraduate_in_progress",
+  });
+  assert.equal(requiredReq.educationRequirementState, "required");
+  assert.equal(requiredReq.educationRequirement, "undergraduate_in_progress");
+
+  const notRequiredReq = toJobRequest({
+    ...validJob,
+    educationRequirementState: "not_required",
+    educationRequirement: "bachelor",
+  });
+  assert.equal(notRequiredReq.educationRequirementState, "not_required");
+  assert.equal(notRequiredReq.educationRequirement, null);
 });
 
 test("validates recruiter fields exactly as the backend validator", () => {
@@ -142,4 +172,15 @@ test("allows only http URLs and application-relative CV paths", () => {
   assert.equal(toSafeDocumentUrl("https://files.futurecv.vn/cv.pdf"), "https://files.futurecv.vn/cv.pdf");
   assert.equal(toSafeDocumentUrl("javascript:alert(1)"), null);
   assert.equal(toSafeDocumentUrl("//evil.example/cv.pdf"), null);
+});
+
+test("formats requirement evidence status and strict PDF source provenance labels", () => {
+  assert.equal(getEvidenceStatusMeta("evidenced").label, "Có bằng chứng");
+  assert.equal(getEvidenceStatusMeta("mentioned_only").label, "Có nhắc đến, cần làm rõ");
+  assert.equal(getEvidenceStatusMeta("missing").label, "Chưa tìm thấy trong CV");
+
+  assert.equal(formatEvidenceSourceLabel("uploaded_cv", true), "Trích nguyên văn từ PDF");
+  assert.equal(formatEvidenceSourceLabel("uploaded_cv", false), "CV đã tải lên");
+  assert.equal(formatEvidenceSourceLabel("web_cv", true), "CV tạo trên hệ thống");
+  assert.equal(formatEvidenceSourceLabel("profile_fallback", true), "Hồ sơ tài khoản (dữ liệu dự phòng)");
 });

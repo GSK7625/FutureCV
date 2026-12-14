@@ -74,6 +74,7 @@ async def test_candidate_ranking_alias_consistency():
         "explanation_details",
         "status",
         "warning",
+        "requirement_evidence",
         "meta",
     }
     assert set(dumped.keys()) == expected_keys
