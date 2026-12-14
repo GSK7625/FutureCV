@@ -1,6 +1,7 @@
 import { fetcher } from "~/lib/fetcher";
 import {
   prepareChat,
+  type CareerIntent,
   type CareerMessage,
   type CareerChatResponse,
   type CareerConversationSummary,
@@ -17,11 +18,12 @@ export const careerAssistantService = {
     jobId?: string,
     conversationId?: string | null,
     signal?: AbortSignal,
+    intent?: CareerIntent | null,
   ) =>
     fetcher<CareerChatResponse>("/api/candidate/career-assistant/chat", {
       method: "POST",
       auth: true,
-      body: prepareChat(message, history, cvId, jobId, conversationId),
+      body: prepareChat(message, history, cvId, jobId, conversationId, intent),
       timeoutMs: 100_000,
       signal,
     }),

@@ -1,5 +1,7 @@
 import type {
   CompanyProfileInput,
+  EducationRequirementLevel,
+  EducationRequirementState,
   EmployerJobFilters,
   EmployerProfileInput,
   JobFormValues,
@@ -8,6 +10,40 @@ import type {
   UpdateApplicationStatusRequest,
   UpdatableApplicationStatus,
 } from "../types/index.ts";
+
+export const educationRequirementStateOptions: ReadonlyArray<{
+  value: EducationRequirementState;
+  label: string;
+}> = [
+  { value: "unspecified", label: "Chưa xác định" },
+  { value: "not_required", label: "Không yêu cầu bằng cấp" },
+  { value: "required", label: "Có yêu cầu bằng cấp" },
+];
+
+export const educationRequirementLevelOptions: ReadonlyArray<{
+  value: EducationRequirementLevel;
+  label: string;
+}> = [
+  { value: "high_school", label: "THPT (Tốt nghiệp cấp 3)" },
+  { value: "associate", label: "Cao đẳng" },
+  { value: "undergraduate_in_progress", label: "Sinh viên năm cuối / Đang theo học Đại học" },
+  { value: "bachelor", label: "Đại học (Đã tốt nghiệp Cử nhân / Kỹ sư)" },
+  { value: "master", label: "Thạc sĩ" },
+  { value: "phd", label: "Tiến sĩ" },
+];
+
+export function formatEducationRequirement(
+  state?: string | null,
+  level?: string | null,
+): string {
+  const normalizedState = state?.trim().toLowerCase();
+  if (normalizedState === "not_required") return "Không yêu cầu bằng cấp";
+  if (normalizedState === "required" && level?.trim()) {
+    const matched = educationRequirementLevelOptions.find((opt) => opt.value === level.trim());
+    return matched ? matched.label : level.trim();
+  }
+  return "Chưa xác định";
+}
 
 export type FieldErrors<T> = Partial<Record<keyof T, string>>;
 
@@ -81,6 +117,11 @@ export function toJobRequest(values: JobFormValues): JobRequest {
     deadline: values.deadline ? `${values.deadline}T23:59:59` : null,
     positionsCount: Number(values.positionsCount),
     skills: values.skills,
+    educationRequirementState: values.educationRequirementState,
+    educationRequirement:
+      values.educationRequirementState === "required"
+        ? optionalText(values.educationRequirement)
+        : null,
   };
 }
 
@@ -105,6 +146,9 @@ export function validateJobForm(values: JobFormValues, now = new Date()): FieldE
   }
   if (!Number.isInteger(positions) || positions < 1) {
     errors.positionsCount = "Số lượng tuyển phải ít nhất là 1.";
+  }
+  if (values.educationRequirementState === "required" && !values.educationRequirement.trim()) {
+    errors.educationRequirement = "Vui lòng chọn bậc học vấn yêu cầu.";
   }
   if (values.deadline) {
     const deadline = new Date(`${values.deadline}T23:59:59`);

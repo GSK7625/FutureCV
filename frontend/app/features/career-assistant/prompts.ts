@@ -1,5 +1,10 @@
+import type { CareerIntent } from "./chat";
+
+export type { CareerIntent };
+
 export interface MvpSamplePrompt {
   id: "match" | "skills" | "summary" | "cover-letter" | "roadmap";
+  intent: CareerIntent;
   badge: string;
   title: string;
   description: string;
@@ -13,6 +18,7 @@ export interface MvpSamplePrompt {
 export const MVP_SAMPLE_PROMPTS: readonly MvpSamplePrompt[] = [
   {
     id: "match",
+    intent: "job_match_evaluation",
     badge: "Đánh giá độ phù hợp",
     title: "Phân tích mức độ phù hợp CV & Job",
     description: "Đối chiếu điểm mạnh thực tế, kinh nghiệm và khoảng trống với yêu cầu tuyển dụng.",
@@ -20,6 +26,7 @@ export const MVP_SAMPLE_PROMPTS: readonly MvpSamplePrompt[] = [
   },
   {
     id: "skills",
+    intent: "skill_gap_analysis",
     badge: "Kỹ năng còn thiếu",
     title: "Phân tích kỹ năng thiếu & cách bù đắp",
     description: "Xác định kỹ năng còn thiếu theo JD và gợi ý cách bổ sung sát thực tế.",
@@ -27,6 +34,7 @@ export const MVP_SAMPLE_PROMPTS: readonly MvpSamplePrompt[] = [
   },
   {
     id: "summary",
+    intent: "rewrite_career_summary",
     badge: "Career Summary",
     title: "Viết lại Career Summary cho CV",
     description: "Tối ưu phần giới thiệu bản thân dựa trên kinh nghiệm và dự án có thật trong CV.",
@@ -34,6 +42,7 @@ export const MVP_SAMPLE_PROMPTS: readonly MvpSamplePrompt[] = [
   },
   {
     id: "cover-letter",
+    intent: "cover_letter",
     badge: "Cover Letter",
     title: "Viết Cover Letter cá nhân hóa",
     description: "Soạn thư ứng tuyển chuyên nghiệp gắn với CV và JD (hỗ trợ tiếng Việt & tiếng Anh).",
@@ -45,6 +54,7 @@ export const MVP_SAMPLE_PROMPTS: readonly MvpSamplePrompt[] = [
   },
   {
     id: "roadmap",
+    intent: "learning_roadmap",
     badge: "Lộ trình phát triển",
     title: "Xây dựng lộ trình học tập & nghề nghiệp",
     description: "Lập kế hoạch nâng cấp kỹ năng và dự án theo từng mốc thời gian rõ ràng.",
