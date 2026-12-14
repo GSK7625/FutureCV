@@ -115,13 +115,12 @@ export function CvCard({
 
   return (
     <article
-      className={`group transition-all duration-300 rounded-[1.75rem] p-1 ${
+      className={`group rounded-2xl border bg-surface p-5 space-y-4 transition-all duration-200 shadow-xs ${
         cv.isPrimary
-          ? "bg-gradient-to-br from-gold/30 via-gold/10 to-navy/5 border border-gold/40 shadow-sm"
-          : "bg-navy/5 border border-navy/10 hover:border-navy/20 hover:shadow-sm"
+          ? "border-gold/50 ring-1 ring-gold/15"
+          : "border-border-subtle hover:border-navy/25 hover:shadow-sm"
       }`}
     >
-      <div className="rounded-[calc(1.75rem-0.25rem)] bg-white p-5 space-y-4">
         {/* Main Header / Info row */}
         <div className="flex items-start gap-4">
           {/* Document visual thumbnail */}
@@ -253,7 +252,6 @@ export function CvCard({
             <CvAnalysisPanel cvId={cv.id} />
           </div>
         )}
-      </div>
     </article>
   );
 }
