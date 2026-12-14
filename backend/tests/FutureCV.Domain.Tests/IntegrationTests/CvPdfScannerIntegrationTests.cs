@@ -35,6 +35,10 @@ public class CvPdfScannerIntegrationTests
         public Task<string?> GetUserEmailAsync(Guid userId, CancellationToken cancellationToken = default)
             => Task.FromResult<string?>("minh.khoa.dev@gmail.com");
 
+        public Task<IReadOnlyDictionary<Guid, string?>> GetUserEmailsAsync(IEnumerable<Guid> userIds, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyDictionary<Guid, string?>>(
+                userIds.Where(id => id != Guid.Empty).Distinct().ToDictionary(id => id, _ => (string?)"minh.khoa.dev@gmail.com"));
+
         public Task<PagedResult<IdentityUserInfo>> GetUsersAsync(
             FutureCV.Application.Features.Admin.DTOs.UserQueryFilter filter, CancellationToken cancellationToken = default)
             => Task.FromResult(new PagedResult<IdentityUserInfo>([], 0, 1, 10));

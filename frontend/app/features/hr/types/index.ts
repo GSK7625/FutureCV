@@ -309,3 +309,19 @@ export interface JobCandidateRankingResponse {
   isAiEvaluated: boolean;
   rankedCandidates: RankedCandidate[];
 }
+
+export interface EmployerDashboardStageCount {
+  stage: UpdatableApplicationStatus;
+  count: number;
+}
+
+export interface EmployerDashboardStats {
+  totalJobs: number;
+  activeJobs: number;
+  pendingJobs: number;
+  approvedJobs: number;
+  totalApplications: number;
+  newApplicationsLast7Days: number;
+  unreviewedApplications: number;
+  stageBreakdown: EmployerDashboardStageCount[];
+}

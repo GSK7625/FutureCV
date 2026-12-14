@@ -127,4 +127,17 @@ public class EmployerApplicationsController : ApiControllerBase
 
         return File(result.Data!, "text/csv; charset=utf-8", $"pipeline_{jobId}_{DateTime.UtcNow:yyyyMMddHHmmss}.csv");
     }
+
+    // -------------------------------------------------------------------------
+    // Company-wide Dashboard Statistics
+    // -------------------------------------------------------------------------
+
+    [HttpGet("dashboard/stats")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(EmployerDashboardStatsResponse))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDashboardStats(CancellationToken cancellationToken)
+    {
+        var result = await _applicationService.GetEmployerDashboardStatsAsync(GetCurrentUserId(), cancellationToken);
+        return ToHttpResult(result);
+    }
 }

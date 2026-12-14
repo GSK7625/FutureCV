@@ -3,6 +3,7 @@ import { buildEmployerJobsQuery, buildRecruiterApplicationsQuery } from "../cont
 import type {
   CompanyProfile,
   CompanyProfileInput,
+  EmployerDashboardStats,
   EmployerJobFilters,
   EmployerProfile,
   EmployerProfileInput,
@@ -173,6 +174,14 @@ export const hrService = {
       auth: true,
       signal,
       timeoutMs: 90_000,
+    });
+  },
+
+  getDashboardStats(signal?: AbortSignal) {
+    return fetcher<EmployerDashboardStats>("/api/employer/dashboard/stats", {
+      method: "GET",
+      auth: true,
+      signal,
     });
   },
 };

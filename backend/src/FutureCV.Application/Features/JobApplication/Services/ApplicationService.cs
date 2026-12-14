@@ -807,27 +807,50 @@ public class ApplicationService : IApplicationService
                 .ThenByDescending(a => a.AppliedAt)
             : query.OrderByDescending(a => a.AppliedAt);
 
-        var items = await orderedQuery
+        var rows = await orderedQuery
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
-            .Select(a => new RecruiterApplicationListResponse(
+            .Select(a => new
+            {
                 a.Id,
                 a.CandidateId,
+                CandidateUserId = a.Candidate.UserId,
                 a.Candidate.FullName,
                 a.Candidate.AvatarUrl,
                 a.Candidate.Phone,
-                null, // email omitted here or populated if joined with AppUser
                 a.CvId,
-                a.Cv.Title,
-                a.Cv.FileUrl,
-                a.Status.ToString(),
+                CvTitle = a.Cv.Title,
+                CvFileUrl = a.Cv.FileUrl,
+                Status = a.Status.ToString(),
                 a.Rating,
                 a.EvaluationLabel,
                 a.MatchScore,
                 a.AppliedAt,
                 a.MatchStatus
-            ))
+            })
             .ToListAsync(cancellationToken);
+
+        var emailMap = await _identityService.GetUserEmailsAsync(rows.Select(r => r.CandidateUserId), cancellationToken);
+
+        var items = rows
+            .Select(r => new RecruiterApplicationListResponse(
+                r.Id,
+                r.CandidateId,
+                r.FullName,
+                r.AvatarUrl,
+                r.Phone,
+                emailMap.GetValueOrDefault(r.CandidateUserId),
+                r.CvId,
+                r.CvTitle,
+                r.CvFileUrl,
+                r.Status,
+                r.Rating,
+                r.EvaluationLabel,
+                r.MatchScore,
+                r.AppliedAt,
+                r.MatchStatus
+            ))
+            .ToList();
 
         return ServiceResult.Success(new PagedResult<RecruiterApplicationListResponse>(items, totalCount, pageIndex, pageSize));
     }
@@ -846,6 +869,8 @@ public class ApplicationService : IApplicationService
             .Select(h => new ApplicationStatusTimelineItem(h.FromStatus, h.ToStatus, h.Reason, h.ChangedAt))
             .ToList();
 
+        var candidateEmail = await _identityService.GetUserEmailAsync(application.Candidate.UserId, cancellationToken);
+
         var response = new RecruiterApplicationDetailResponse(
             application.Id,
             application.JobId,
@@ -854,7 +879,7 @@ public class ApplicationService : IApplicationService
             application.Candidate.FullName,
             application.Candidate.AvatarUrl,
             application.Candidate.Phone,
-            null,
+            candidateEmail,
             application.Candidate.Address,
             application.CvId,
             application.Cv.Title,
@@ -1521,6 +1546,10 @@ public class ApplicationService : IApplicationService
             .ThenByDescending(a => a.AppliedAt)
             .ToList();
 
+        var emailMap = await _identityService.GetUserEmailsAsync(
+            sortedApplications.Select(a => a.Candidate.UserId),
+            cancellationToken);
+
         var rankedList = new List<RankedCandidateDto>();
         for (int i = 0; i < sortedApplications.Count; i++)
         {
@@ -1535,7 +1564,7 @@ public class ApplicationService : IApplicationService
                 CandidateFullName: app.Candidate.FullName,
                 CandidateAvatarUrl: app.Candidate.AvatarUrl,
                 CandidatePhone: app.Candidate.Phone,
-                CandidateEmail: null,
+                CandidateEmail: emailMap.GetValueOrDefault(app.Candidate.UserId),
                 CvId: app.CvId,
                 CvTitle: app.Cv.Title,
                 CvFileUrl: app.Cv.FileUrl,
@@ -1772,6 +1801,86 @@ public class ApplicationService : IApplicationService
                 InSkillScore: x.InSkillScore,
                 Note: x.Note))
             .ToList();
+    }
+
+    public async Task<ServiceResult<EmployerDashboardStatsResponse>> GetEmployerDashboardStatsAsync(
+        Guid userId, CancellationToken cancellationToken = default)
+    {
+        var employer = await _context.Employers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.UserId == userId, cancellationToken);
+
+        if (employer is null)
+            return ServiceResult.NotFound<EmployerDashboardStatsResponse>("Employer profile not found.");
+
+        var pipelineStages = new[]
+        {
+            ApplicationStatus.Applied,
+            ApplicationStatus.Screening,
+            ApplicationStatus.Interview,
+            ApplicationStatus.Offer,
+            ApplicationStatus.Hired,
+            ApplicationStatus.Rejected
+        };
+
+        if (employer.CompanyId == Guid.Empty)
+        {
+            return ServiceResult.Success(new EmployerDashboardStatsResponse(
+                TotalJobs: 0,
+                ActiveJobs: 0,
+                PendingJobs: 0,
+                ApprovedJobs: 0,
+                TotalApplications: 0,
+                NewApplicationsLast7Days: 0,
+                UnreviewedApplications: 0,
+                StageBreakdown: pipelineStages
+                    .Select(stage => new EmployerDashboardStageCount(stage.ToString(), 0))
+                    .ToList()
+            ));
+        }
+
+        var jobsQuery = _context.Jobs
+            .AsNoTracking()
+            .Where(j => !j.IsDeleted && j.CompanyId == employer.CompanyId);
+
+        var totalJobs = await jobsQuery.CountAsync(cancellationToken);
+        var activeJobs = await jobsQuery.CountAsync(j => j.IsActive, cancellationToken);
+        var pendingJobs = await jobsQuery.CountAsync(j => j.ApprovalStatus == JobApprovalStatus.Pending, cancellationToken);
+        var approvedJobs = await jobsQuery.CountAsync(j => j.ApprovalStatus == JobApprovalStatus.Approved, cancellationToken);
+
+        var applicationsQuery = _context.Applications
+            .AsNoTracking()
+            .Where(a =>
+                !a.IsDeleted &&
+                !a.Job.IsDeleted &&
+                a.Job.CompanyId == employer.CompanyId &&
+                a.Status != ApplicationStatus.Withdrawn);
+
+        var last7DaysCutoff = DateTime.UtcNow.AddDays(-7);
+        var totalApplications = await applicationsQuery.CountAsync(cancellationToken);
+        var newApplicationsLast7Days = await applicationsQuery.CountAsync(a => a.AppliedAt >= last7DaysCutoff, cancellationToken);
+        var unreviewedApplications = await applicationsQuery.CountAsync(a => a.Status == ApplicationStatus.Applied, cancellationToken);
+
+        var stageCounts = await applicationsQuery
+            .GroupBy(a => a.Status)
+            .Select(g => new { Status = g.Key, Count = g.Count() })
+            .ToListAsync(cancellationToken);
+        var stageCountMap = stageCounts.ToDictionary(x => x.Status, x => x.Count);
+
+        var stageBreakdown = pipelineStages
+            .Select(stage => new EmployerDashboardStageCount(stage.ToString(), stageCountMap.GetValueOrDefault(stage)))
+            .ToList();
+
+        return ServiceResult.Success(new EmployerDashboardStatsResponse(
+            TotalJobs: totalJobs,
+            ActiveJobs: activeJobs,
+            PendingJobs: pendingJobs,
+            ApprovedJobs: approvedJobs,
+            TotalApplications: totalApplications,
+            NewApplicationsLast7Days: newApplicationsLast7Days,
+            UnreviewedApplications: unreviewedApplications,
+            StageBreakdown: stageBreakdown
+        ));
     }
 
     private static List<RequirementEvidenceItemDto>? DeserializeRequirementEvidence(string? json)

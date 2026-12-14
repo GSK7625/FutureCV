@@ -34,7 +34,18 @@ export function useRecruitmentPipeline(jobId: string) {
 
 function useRefreshApplications() {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: hrQueryKeys.applications.all() });
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: hrQueryKeys.applications.all() }),
+      queryClient.invalidateQueries({ queryKey: hrQueryKeys.dashboardStats() }),
+    ]);
+}
+
+export function useEmployerDashboardStats() {
+  return useQuery({
+    queryKey: hrQueryKeys.dashboardStats(),
+    queryFn: ({ signal }) => hrService.getDashboardStats(signal),
+  });
 }
 
 export function useUpdateApplicationStatus() {

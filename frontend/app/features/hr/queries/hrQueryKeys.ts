@@ -4,6 +4,7 @@ export const hrQueryKeys = {
   all: ["hr"] as const,
   profile: () => [...hrQueryKeys.all, "profile"] as const,
   company: () => [...hrQueryKeys.all, "company"] as const,
+  dashboardStats: () => [...hrQueryKeys.all, "dashboard-stats"] as const,
   jobs: {
     all: () => [...hrQueryKeys.all, "jobs"] as const,
     list: (filters: EmployerJobFilters) => [...hrQueryKeys.jobs.all(), "list", filters] as const,

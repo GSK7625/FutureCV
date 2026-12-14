@@ -60,4 +60,7 @@ public interface IApplicationService
 
     Task<ServiceResult<byte[]>> ExportPipelineCsvAsync(
         Guid userId, Guid jobId, CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<EmployerDashboardStatsResponse>> GetEmployerDashboardStatsAsync(
+        Guid userId, CancellationToken cancellationToken = default);
 }

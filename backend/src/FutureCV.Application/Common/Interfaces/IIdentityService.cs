@@ -11,6 +11,8 @@ public interface IIdentityService
 {
     Task<string?> GetUserEmailAsync(Guid userId, CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyDictionary<Guid, string?>> GetUserEmailsAsync(IEnumerable<Guid> userIds, CancellationToken cancellationToken = default);
+
     Task<PagedResult<IdentityUserInfo>> GetUsersAsync(UserQueryFilter filter, CancellationToken cancellationToken = default);
 
     Task<ServiceResult<bool>> LockUserAsync(Guid targetUserId, CancellationToken cancellationToken = default);

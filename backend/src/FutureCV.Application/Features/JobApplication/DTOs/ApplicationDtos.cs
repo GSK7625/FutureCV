@@ -264,6 +264,20 @@ public sealed record PipelineAnalyticsResponse(
     string? BottleneckStage,
     int OverdueCandidatesCount);
 
+public sealed record EmployerDashboardStageCount(
+    string Stage,
+    int Count);
+
+public sealed record EmployerDashboardStatsResponse(
+    int TotalJobs,
+    int ActiveJobs,
+    int PendingJobs,
+    int ApprovedJobs,
+    int TotalApplications,
+    int NewApplicationsLast7Days,
+    int UnreviewedApplications,
+    IReadOnlyList<EmployerDashboardStageCount> StageBreakdown);
+
 // -----------------------------------------------------------------------------
 // Preview Match & Skill Gap DTOs (P4-UC01, P4-UC02)
 // -----------------------------------------------------------------------------
