@@ -1,9 +1,21 @@
 """Contracts for CV Analysis feature."""
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 from app.contracts.common import ResponseMeta
 from app.contracts.cv import StructuredCv
+
+
+class CvPageText(BaseModel):
+    """Extracted text and provenance for a single CV page."""
+
+    page_number: int = Field(ge=1, description="1-based page number in the source PDF")
+    text: str = Field(default="", description="Extracted text content of the page")
+    extraction_method: Literal["text", "ocr", "partial", "unreadable"] = Field(
+        description="How text on this page was obtained"
+    )
 
 
 class CvAnalysisContentRequest(BaseModel):
@@ -43,3 +55,23 @@ class CvAnalysisResponse(BaseModel):
     )
     meta: ResponseMeta = Field(default_factory=ResponseMeta, description="Execution metadata")
     raw_text: str | None = Field(default=None, description="Raw extracted text of the CV document")
+    pages: list[CvPageText] = Field(
+        default_factory=list,
+        description="Per-page extracted text with 1-based page numbers (populated for PDF analysis)",
+    )
+    ocr_pages: list[int] = Field(
+        default_factory=list,
+        description="1-based page numbers extracted via Vision OCR",
+    )
+    partial_pages: list[int] = Field(
+        default_factory=list,
+        description="1-based page numbers where OCR failed or was incomplete while partial native text was kept",
+    )
+    unreadable_pages: list[int] = Field(
+        default_factory=list,
+        description="1-based page numbers with no usable extracted content",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Non-fatal extraction warnings for partially read or unreadable PDF pages",
+    )

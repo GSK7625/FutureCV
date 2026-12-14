@@ -1,10 +1,13 @@
 """OpenAI LLM provider adapter using httpx async client."""
 
 import asyncio
+import base64
 from collections.abc import Callable, Coroutine
 import json
 from typing import Any, TypeVar
 
+import anyio
+import fitz  # PyMuPDF
 import httpx
 from pydantic import BaseModel, ValidationError
 
@@ -22,6 +25,16 @@ TRANSIENT_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 # Permanent client error status codes that must fail immediately without retrying
 PERMANENT_ERROR_CODES = {400, 401, 403, 404}
+
+_SUPPORTED_VISION_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
+_MAX_VISION_IMAGES_PER_REQUEST = 5
+_DEFAULT_DOCUMENT_OCR_INSTRUCTION = (
+    "Trích xuất nguyên văn toàn bộ nội dung văn bản từ tài liệu này mà không tóm tắt, "
+    "không chỉnh sửa và không bỏ sót bất kỳ thông tin nào. "
+    "Giữ nguyên cấu trúc tự nhiên, thông tin liên hệ, tiêu đề, ngày tháng, các gạch đầu dòng, "
+    "kinh nghiệm làm việc, học vấn, kỹ năng, dự án và chứng chỉ. "
+    "Chỉ trả về nội dung văn bản đã trích xuất, không thêm lời bình luận mở đầu hay kết thúc."
+)
 
 
 class OpenAiProvider(LlmPort):
@@ -324,14 +337,92 @@ class OpenAiProvider(LlmPort):
                 provider="openai",
             ) from exc
 
+    def _render_pdf_to_png_pages(self, pdf_bytes: bytes) -> list[bytes]:
+        """Render PDF bytes into bounded-DPI RGB PNG page images for OpenAI vision OCR."""
+        if b"%PDF-" not in pdf_bytes[:1024]:
+            raise ProviderError(
+                "Invalid PDF bytes provided for OpenAI vision OCR",
+                provider="openai",
+            )
+
+        try:
+            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+        except Exception as exc:
+            raise ProviderError(
+                f"Failed to open PDF for OpenAI vision OCR: {exc!s}",
+                provider="openai",
+            ) from exc
+
+        try:
+            if doc.page_count <= 0:
+                raise ProviderError("PDF document contains no pages for OpenAI vision OCR", provider="openai")
+            if doc.page_count > self.settings.max_pdf_pages:
+                raise ProviderError(
+                    f"PDF page count ({doc.page_count}) exceeds limit ({self.settings.max_pdf_pages}) for OCR",
+                    provider="openai",
+                )
+            dpi = getattr(self.settings, "ocr_render_dpi", 180)
+            return [
+                bytes(doc.load_page(idx).get_pixmap(dpi=dpi, alpha=False).tobytes("png"))
+                for idx in range(doc.page_count)
+            ]
+        finally:
+            doc.close()
+
     async def extract_text_from_document(
         self,
         document_bytes: bytes,
         mime_type: str = "application/pdf",
         instruction: str | None = None,
     ) -> str:
-        """Extract readable text from document bytes."""
-        raise ProviderError(
-            "Direct document vision OCR is currently supported via Gemini provider",
-            provider="openai",
-        )
+        """Extract readable text from image or PDF document bytes using OpenAI multimodal chat completions."""
+        if not document_bytes:
+            raise ProviderError("Empty document bytes provided for OpenAI vision OCR", provider="openai")
+
+        self._ensure_api_key()
+        prompt = instruction or _DEFAULT_DOCUMENT_OCR_INSTRUCTION
+        normalized_mime = mime_type.strip().lower()
+
+        if normalized_mime in _SUPPORTED_VISION_IMAGE_MIMES:
+            canonical_mime = "image/jpeg" if normalized_mime == "image/jpg" else normalized_mime
+            image_parts: list[tuple[bytes, str]] = [(document_bytes, canonical_mime)]
+        elif normalized_mime == "application/pdf":
+            png_pages = await anyio.to_thread.run_sync(self._render_pdf_to_png_pages, document_bytes)
+            image_parts = [(png, "image/png") for png in png_pages]
+        else:
+            raise ProviderError(
+                f"Unsupported mime_type '{mime_type}' for OpenAI vision OCR",
+                provider="openai",
+            )
+
+        extracted_chunks: list[str] = []
+        for start in range(0, len(image_parts), _MAX_VISION_IMAGES_PER_REQUEST):
+            batch = image_parts[start : start + _MAX_VISION_IMAGES_PER_REQUEST]
+            content_parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for img_bytes, img_mime in batch:
+                encoded = base64.b64encode(img_bytes).decode("ascii")
+                content_parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{img_mime};base64,{encoded}",
+                            "detail": "high",
+                        },
+                    }
+                )
+
+            payload = {
+                "model": self.model,
+                "messages": [{"role": "user", "content": content_parts}],
+                "temperature": 0.0,
+            }
+            data = await self._post_chat_completion(payload)
+            chunk_text = self._extract_text_content(data).strip()
+            if chunk_text:
+                extracted_chunks.append(chunk_text)
+
+        merged = "\n\n".join(extracted_chunks).strip()
+        if not merged:
+            raise ProviderError("OpenAI vision OCR returned empty text from document", provider="openai")
+
+        return merged

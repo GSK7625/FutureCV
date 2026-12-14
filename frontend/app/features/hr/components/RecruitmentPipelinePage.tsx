@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { IconCheck, IconColumns, IconExternalLink, IconList, IconRefresh, IconSearch, IconSparkles, IconTrophy, IconUsers } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconChevronUp, IconColumns, IconExternalLink, IconList, IconRefresh, IconSearch, IconSparkles, IconTrophy, IconUsers } from "@tabler/icons-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Avatar, Button, Card, CardContent, EmptyState, Input, Skeleton } from "~/components/ui";
 import { QueryBoundary } from "~/components/shared/QueryBoundary";
+import { RequirementEvidenceList } from "~/components/shared/RequirementEvidenceList";
 import { useDebounce } from "~/hooks/useDebounce";
 import { useEmployerJobs } from "../hooks/useEmployerJobs";
 import {
@@ -487,8 +488,9 @@ function PipelineCandidateCard({
           <span className="block truncate font-semibold text-ink group-hover:text-navy">
             {candidate.candidateFullName}
           </span>
-          {candidate.matchScore !== null && candidate.matchScore !== undefined && (
-            <MatchScoreBadge score={candidate.matchScore} />
+          {(candidate.matchStatus === "insufficient_job_data" ||
+            (candidate.matchScore !== null && candidate.matchScore !== undefined)) && (
+            <MatchScoreBadge score={candidate.matchScore} matchStatus={candidate.matchStatus} />
           )}
         </span>
         <span className="mt-1 block text-label text-ink-muted">
@@ -535,8 +537,9 @@ function ApplicationListView({ search, setSearch, filters, setFilters, query, on
                     </span>
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
-                    {application.matchScore !== null && application.matchScore !== undefined && (
-                      <MatchScoreBadge score={application.matchScore} />
+                    {(application.matchStatus === "insufficient_job_data" ||
+                      (application.matchScore !== null && application.matchScore !== undefined)) && (
+                      <MatchScoreBadge score={application.matchScore} matchStatus={application.matchStatus} />
                     )}
                     <ApplicationStatusBadge status={application.status} />
                   </div>
@@ -580,7 +583,23 @@ function ApplicationListView({ search, setSearch, filters, setFilters, query, on
   );
 }
 
-export function MatchScoreBadge({ score }: { score: number | null | undefined }) {
+export function MatchScoreBadge({
+  score,
+  matchStatus,
+}: {
+  score: number | null | undefined;
+  matchStatus?: string | null;
+}) {
+  if (matchStatus === "insufficient_job_data") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-slate-100 text-slate-700 border-slate-300"
+        title="Tin tuyển dụng chưa có đủ tiêu chí (kỹ năng, kinh nghiệm hoặc học vấn) để đánh giá độ phù hợp"
+      >
+        <span>Chưa đủ dữ liệu để đánh giá</span>
+      </span>
+    );
+  }
   if (score === null || score === undefined) return null;
   const colorClass =
     score >= 80
@@ -610,8 +629,16 @@ function CandidateRankingView({
   onOpen: (id: string) => void;
 }) {
   const refreshMutation = useRefreshCandidateRanking(jobId);
+  const [expandedEvidenceIds, setExpandedEvidenceIds] = useState<Record<string, boolean>>({});
   const data = query.data;
   const candidates = data?.rankedCandidates ?? [];
+
+  const toggleEvidence = (applicationId: string) => {
+    setExpandedEvidenceIds((prev) => ({
+      ...prev,
+      [applicationId]: !prev[applicationId],
+    }));
+  };
 
   return (
     <div className="mt-5 space-y-4">
@@ -745,23 +772,32 @@ function CandidateRankingView({
 
                     {/* Right: Match Score Progress & Action */}
                     <div className="flex items-center gap-4 sm:flex-col sm:items-end">
-                      <div className="text-right">
-                        <div className="flex items-center gap-1.5 justify-end">
-                          <IconSparkles size={14} className="text-gold" aria-hidden="true" />
-                          <span
-                            className={`text-lg font-extrabold ${
-                              candidate.matchScore >= 80
-                                ? "text-emerald-700"
-                                : candidate.matchScore >= 60
-                                  ? "text-amber-700"
-                                  : "text-ink"
-                            }`}
-                          >
-                            {candidate.matchScore}%
+                      {candidate.matchStatus === "insufficient_job_data" ? (
+                        <div className="text-right">
+                          <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                            Chưa đủ dữ liệu để đánh giá
                           </span>
+                          <span className="mt-0.5 text-[11px] text-ink-muted block">Thiếu tiêu chí JD</span>
                         </div>
-                        <span className="text-[11px] text-ink-muted block">Độ phù hợp AI</span>
-                      </div>
+                      ) : (
+                        <div className="text-right">
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <IconSparkles size={14} className="text-gold" aria-hidden="true" />
+                            <span
+                              className={`text-lg font-extrabold ${
+                                candidate.matchScore >= 80
+                                  ? "text-emerald-700"
+                                  : candidate.matchScore >= 60
+                                    ? "text-amber-700"
+                                    : "text-ink"
+                              }`}
+                            >
+                              {candidate.matchScore}%
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-ink-muted block">Độ phù hợp AI</span>
+                        </div>
+                      )}
 
                       <div className="flex items-center gap-2">
                         <Button
@@ -840,6 +876,55 @@ function CandidateRankingView({
                           </div>
                         )}
                       </div>
+
+                      {candidate.requirementEvidence && candidate.requirementEvidence.length > 0 && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleEvidence(candidate.applicationId)}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-navy hover:bg-navy/5 cursor-pointer"
+                          >
+                            <span>Đối chiếu bằng chứng JD ({candidate.requirementEvidence.length})</span>
+                            {expandedEvidenceIds[candidate.applicationId] ? (
+                              <IconChevronUp size={13} aria-hidden="true" />
+                            ) : (
+                              <IconChevronDown size={13} aria-hidden="true" />
+                            )}
+                          </button>
+
+                          {expandedEvidenceIds[candidate.applicationId] && (
+                            <div className="mt-2">
+                              <RequirementEvidenceList items={candidate.requirementEvidence} compact />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(!candidate.matchExplanation &&
+                    candidate.matchedSkills.length === 0 &&
+                    candidate.missingSkills.length === 0 &&
+                    candidate.requirementEvidence &&
+                    candidate.requirementEvidence.length > 0) && (
+                    <div className="mt-3 border-t border-border-subtle/70 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleEvidence(candidate.applicationId)}
+                        className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-navy hover:bg-navy/5 cursor-pointer"
+                      >
+                        <span>Đối chiếu bằng chứng JD ({candidate.requirementEvidence.length})</span>
+                        {expandedEvidenceIds[candidate.applicationId] ? (
+                          <IconChevronUp size={13} aria-hidden="true" />
+                        ) : (
+                          <IconChevronDown size={13} aria-hidden="true" />
+                        )}
+                      </button>
+                      {expandedEvidenceIds[candidate.applicationId] && (
+                        <div className="mt-2">
+                          <RequirementEvidenceList items={candidate.requirementEvidence} compact />
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

@@ -34,18 +34,36 @@ public sealed record FastApiStructuredCvDto(
     [property: JsonPropertyName("projects")] List<FastApiProjectDto>? Projects,
     [property: JsonPropertyName("technologies")] List<string>? Technologies);
 
+public sealed record FastApiCvPageTextDto(
+    [property: JsonPropertyName("page_number")] int PageNumber,
+    [property: JsonPropertyName("text")] string Text,
+    [property: JsonPropertyName("extraction_method")] string ExtractionMethod);
+
 public sealed record FastApiCvAnalysisResponseDto(
     [property: JsonPropertyName("structured_cv")] FastApiStructuredCvDto? StructuredCv,
     [property: JsonPropertyName("cv_score")] int CvScore,
     [property: JsonPropertyName("strengths")] List<string>? Strengths,
     [property: JsonPropertyName("weaknesses")] List<string>? Weaknesses,
     [property: JsonPropertyName("improvement_suggestions")] List<string>? ImprovementSuggestions,
-    [property: JsonPropertyName("raw_text")] string? RawText);
+    [property: JsonPropertyName("raw_text")] string? RawText,
+    [property: JsonPropertyName("pages")] List<FastApiCvPageTextDto>? Pages = null,
+    [property: JsonPropertyName("ocr_pages")] List<int>? OcrPages = null,
+    [property: JsonPropertyName("partial_pages")] List<int>? PartialPages = null,
+    [property: JsonPropertyName("unreadable_pages")] List<int>? UnreadablePages = null,
+    [property: JsonPropertyName("warnings")] List<string>? Warnings = null);
 
 public static class FastApiCvMapper
 {
-    public static StructuredCvDataDto ToStructuredCvDataDto(FastApiStructuredCvDto? source)
+    public static StructuredCvDataDto ToStructuredCvDataDto(
+        FastApiStructuredCvDto? source,
+        List<FastApiCvPageTextDto>? pages = null)
     {
+        var mappedPages = pages?
+            .Where(p => p.PageNumber >= 1)
+            .Select(p => new CvPageTextDto(p.PageNumber, p.Text ?? string.Empty, p.ExtractionMethod))
+            .ToList();
+        var nonEmptyPages = mappedPages is { Count: > 0 } ? mappedPages : null;
+
         if (source is null)
         {
             return new StructuredCvDataDto(
@@ -56,7 +74,9 @@ public static class FastApiCvMapper
                 [],
                 [],
                 [],
-                []
+                [],
+                null,
+                nonEmptyPages
             );
         }
 
@@ -213,7 +233,8 @@ public static class FastApiCvMapper
             experiences,
             educations,
             projects,
-            certificates
+            certificates,
+            nonEmptyPages
         );
     }
 

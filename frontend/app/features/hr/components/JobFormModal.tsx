@@ -2,9 +2,17 @@ import { useEffect, useState, type FormEvent } from "react";
 import { IconCheck, IconX } from "@tabler/icons-react";
 import { Button, Field, Input, Modal } from "~/components/ui";
 import { useUIStore } from "~/stores/useUIStore";
-import { toJobRequest, validateJobForm, type FieldErrors } from "../contracts/hrContracts";
+import {
+  educationRequirementLevelOptions,
+  educationRequirementStateOptions,
+  toJobRequest,
+  validateJobForm,
+  type FieldErrors,
+} from "../contracts/hrContracts";
 import { useCreateEmployerJob, useHrMasterData, useUpdateEmployerJob } from "../hooks/useEmployerJobs";
-import type { JobDetail, JobFormValues, JobSkillInput } from "../types";
+import type { EducationRequirementLevel, EducationRequirementState, JobDetail, JobFormValues, JobSkillInput } from "../types";
+
+const validEducationLevels = new Set<string>(educationRequirementLevelOptions.map((item) => item.value));
 
 const emptyJob: JobFormValues = {
   title: "",
@@ -23,10 +31,25 @@ const emptyJob: JobFormValues = {
   deadline: "",
   positionsCount: "1",
   skills: [],
+  educationRequirementState: "unspecified",
+  educationRequirement: "",
 };
 
 function valuesFromJob(job?: JobDetail | null): JobFormValues {
   if (!job) return emptyJob;
+  const rawState = job.educationRequirementState;
+  const educationRequirementState: EducationRequirementState =
+    rawState === "required" || rawState === "not_required" || rawState === "unspecified"
+      ? rawState
+      : job.educationRequirement
+        ? "required"
+        : "unspecified";
+  const rawLevel = job.educationRequirement?.trim() ?? "";
+  const educationRequirement =
+    educationRequirementState === "required" && validEducationLevels.has(rawLevel)
+      ? (rawLevel as EducationRequirementLevel)
+      : "";
+
   return {
     title: job.title,
     description: job.description,
@@ -44,6 +67,8 @@ function valuesFromJob(job?: JobDetail | null): JobFormValues {
     deadline: job.deadline?.slice(0, 10) ?? "",
     positionsCount: job.positionsCount?.toString() || "1",
     skills: job.skills.map(({ skillId, isRequired }) => ({ skillId, isRequired })),
+    educationRequirementState,
+    educationRequirement,
   };
 }
 
@@ -149,6 +174,53 @@ export function JobFormModal({ open, onClose, job }: { open: boolean; onClose: (
               <Input id="job-deadline" type="date" value={values.deadline} onChange={(event) => setField("deadline", event.target.value)} error={errors.deadline} />
             </Field>
           </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Yêu cầu học vấn" htmlFor="job-education-state">
+            <select
+              id="job-education-state"
+              value={values.educationRequirementState}
+              onChange={(event) => {
+                const nextState = event.target.value as EducationRequirementState;
+                setValues((current) => ({
+                  ...current,
+                  educationRequirementState: nextState,
+                  educationRequirement: nextState === "required" ? current.educationRequirement : "",
+                }));
+                setErrors((current) => ({
+                  ...current,
+                  educationRequirementState: undefined,
+                  educationRequirement: undefined,
+                }));
+              }}
+              className="h-10 w-full rounded-default border border-border-strong bg-white px-3 text-label text-ink focus:border-gold focus:ring-2 focus:ring-gold/20"
+            >
+              {educationRequirementStateOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          {values.educationRequirementState === "required" && (
+            <Field label="Bậc học vấn tối thiểu" htmlFor="job-education-level" required error={errors.educationRequirement}>
+              <select
+                id="job-education-level"
+                value={values.educationRequirement}
+                onChange={(event) => setField("educationRequirement", event.target.value)}
+                className="h-10 w-full rounded-default border border-border-strong bg-white px-3 text-label text-ink focus:border-gold focus:ring-2 focus:ring-gold/20"
+              >
+                <option value="">Chọn bậc học vấn</option>
+                {educationRequirementLevelOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
         </div>
 
         <div>

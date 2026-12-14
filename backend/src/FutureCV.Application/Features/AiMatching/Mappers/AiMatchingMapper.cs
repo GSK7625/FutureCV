@@ -1,6 +1,8 @@
 using System.Globalization;
 using FutureCV.Application.Features.AiMatching.DTOs;
 using FutureCV.Application.Features.Candidate.DTOs;
+using FutureCV.Domain.Constants;
+using CandidateCvEntity = FutureCV.Domain.Entities.CandidateCv;
 using JobEntity = FutureCV.Domain.Entities.Job;
 
 namespace FutureCV.Application.Features.AiMatching.Mappers;
@@ -182,27 +184,66 @@ public static class AiMatchingMapper
             salary = $"{minStr} - {maxStr} {job.SalaryCurrency}".Trim();
         }
 
+        var (eduState, eduReq) = JobEducationRequirements.Normalize(
+            job.EducationRequirementState,
+            job.EducationRequirement);
+
         return new AiStructuredJobDto(
             Title: title,
             Description: description,
             RequiredSkills: requiredSkills,
             PreferredSkills: preferredSkills,
             MinimumExperienceYears: minExp,
-            EducationRequirement: null, // Level is seniority, not degree; Job entity has no degree column
+            EducationRequirement: eduReq,
             Location: job.Location?.Name?.Trim(),
             Salary: salary,
-            EmploymentType: job.EmploymentType?.Name?.Trim()
+            EmploymentType: job.EmploymentType?.Name?.Trim(),
+            EducationRequirementState: eduState
         );
     }
 
-    public static AiMatchRequest ToAiMatchRequest(StructuredCvDataDto structuredCv, JobEntity job)
+    public static string ResolveCvSource(CandidateCvEntity? cv, bool isProfileFallback)
+    {
+        if (isProfileFallback)
+            return "profile_fallback";
+        if (cv is null)
+            return "unknown";
+        if (string.Equals(cv.Source, "Upload", StringComparison.OrdinalIgnoreCase))
+            return !string.IsNullOrWhiteSpace(cv.FileUrl) ? "uploaded_cv" : "unknown";
+        return "web_cv";
+    }
+
+    public static List<AiCvPageReferenceDto>? ToAiCvPages(StructuredCvDataDto? structuredCv, string cvSource)
+    {
+        if (!string.Equals(cvSource, "uploaded_cv", StringComparison.Ordinal) || structuredCv?.Pages is not { Count: > 0 })
+            return null;
+
+        var pages = structuredCv.Pages
+            .Where(p => p.PageNumber >= 1 && !string.IsNullOrWhiteSpace(p.Text))
+            .OrderBy(p => p.PageNumber)
+            .Take(100)
+            .Select(p => new AiCvPageReferenceDto(
+                p.PageNumber,
+                p.Text.Length <= 20000 ? p.Text : p.Text[..20000]))
+            .ToList();
+
+        return pages.Count > 0 ? pages : null;
+    }
+
+    public static AiMatchRequest ToAiMatchRequest(
+        StructuredCvDataDto structuredCv,
+        JobEntity job,
+        string? cvSource = null,
+        List<AiCvPageReferenceDto>? cvPages = null)
     {
         ArgumentNullException.ThrowIfNull(structuredCv);
         ArgumentNullException.ThrowIfNull(job);
 
         return new AiMatchRequest(
             Cv: ToAiStructuredCv(structuredCv),
-            Job: ToAiStructuredJob(job)
+            Job: ToAiStructuredJob(job),
+            CvSource: cvSource,
+            CvPages: cvPages
         );
     }
 

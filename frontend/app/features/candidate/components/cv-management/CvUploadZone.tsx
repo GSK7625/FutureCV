@@ -80,37 +80,70 @@ export function CvUploadZone({ onUploaded }: CvUploadZoneProps) {
       {/* Drop zone */}
       <div
         role="button"
-        tabIndex={0}
+        tabIndex={uploadMutation.isPending ? -1 : 0}
         aria-label="Khu vực tải lên CV PDF"
-        onClick={() => inputRef.current?.click()}
-        onKeyDown={(e) => e.key === "Enter" && inputRef.current?.click()}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+        aria-busy={uploadMutation.isPending}
+        onClick={() => !uploadMutation.isPending && inputRef.current?.click()}
+        onKeyDown={(e) => !uploadMutation.isPending && e.key === "Enter" && inputRef.current?.click()}
+        onDragOver={(e) => {
+          if (uploadMutation.isPending) return;
+          e.preventDefault();
+          setDragOver(true);
+        }}
         onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        className={`group relative flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed cursor-pointer transition-all duration-200 py-10 px-6 text-center
-          ${dragOver
-            ? "border-gold bg-gold/8 scale-[1.01]"
-            : "border-border-strong bg-surface-low hover:border-navy/30 hover:bg-surface"
+        onDrop={(e) => {
+          if (uploadMutation.isPending) {
+            e.preventDefault();
+            return;
+          }
+          handleDrop(e);
+        }}
+        className={`group relative flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed transition-all duration-200 py-9 px-6 text-center
+          ${uploadMutation.isPending
+            ? "border-gold/60 bg-gold/5 cursor-wait"
+            : dragOver
+              ? "border-gold bg-gold/8 scale-[1.01] cursor-pointer"
+              : "border-border-strong bg-surface-low hover:border-navy/30 hover:bg-surface cursor-pointer"
           }`}
       >
-        <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors
-          ${dragOver ? "bg-gold/20" : "bg-surface-high group-hover:bg-navy/8"}`}>
-          <IconCloudUpload
-            size={24}
-            className={`transition-colors ${dragOver ? "text-gold" : "text-ink-muted group-hover:text-navy"}`}
-          />
-        </div>
-        <div>
-          <p className="text-sm font-semibold text-ink">
-            Kéo thả file vào đây hoặc{" "}
-            <span className="text-gold underline underline-offset-2">bấm chọn file</span>
-          </p>
-          <p className="mt-1 text-xs text-ink-muted">Chỉ file PDF, tối đa 5MB</p>
-        </div>
+        {uploadMutation.isPending ? (
+          <>
+            <div
+              className="w-11 h-11 rounded-full border-[3px] border-navy/15 border-t-gold animate-spin"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="text-sm font-bold text-navy">
+                Đang tải lên và phân tích CV bằng AI...
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">
+                Hệ thống đang đọc nội dung PDF và chấm điểm (thường mất 3–8 giây)
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className={`w-12 h-12 rounded-xl flex items-center justify-center transition-colors
+              ${dragOver ? "bg-gold/20" : "bg-surface-high group-hover:bg-navy/8"}`}>
+              <IconCloudUpload
+                size={24}
+                className={`transition-colors ${dragOver ? "text-gold" : "text-ink-muted group-hover:text-navy"}`}
+              />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-ink">
+                Kéo thả file vào đây hoặc{" "}
+                <span className="text-gold underline underline-offset-2">bấm chọn file</span>
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">Chỉ file PDF, tối đa 5MB</p>
+            </div>
+          </>
+        )}
         <input
           ref={inputRef}
           type="file"
           accept=".pdf,application/pdf"
+          disabled={uploadMutation.isPending}
           className="sr-only"
           onChange={(e) => {
             handleFile(e.target.files?.[0] ?? null);
@@ -137,8 +170,9 @@ export function CvUploadZone({ onUploaded }: CvUploadZoneProps) {
           </div>
           <button
             type="button"
+            disabled={uploadMutation.isPending}
             onClick={() => setSelected(null)}
-            className="p-1 rounded-md text-ink-muted hover:text-danger hover:bg-danger/8 transition-colors"
+            className="p-1 rounded-md text-ink-muted hover:text-danger hover:bg-danger/8 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <IconX size={14} />
           </button>
@@ -146,9 +180,12 @@ export function CvUploadZone({ onUploaded }: CvUploadZoneProps) {
             type="button"
             onClick={handleUpload}
             disabled={uploadMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy text-white text-xs font-bold hover:bg-navy-secondary transition-colors active:scale-[0.97] disabled:opacity-60 whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-navy text-white text-xs font-bold hover:bg-navy-secondary transition-colors active:scale-[0.97] disabled:opacity-70 whitespace-nowrap"
           >
-            {uploadMutation.isPending ? "Đang tải lên..." : "Tải lên"}
+            {uploadMutation.isPending && (
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+            )}
+            <span>{uploadMutation.isPending ? "Đang phân tích..." : "Tải lên"}</span>
           </button>
         </div>
       )}

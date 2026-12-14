@@ -20,6 +20,8 @@ public class Job : BaseEntity
     public string SalaryCurrency { get; set; } = "VND";
     public int? ExperienceYearsMin { get; set; }
     public int? ExperienceYearsMax { get; set; }
+    public string? EducationRequirementState { get; set; }
+    public string? EducationRequirement { get; set; }
     public DateTime? Deadline { get; set; }
     public int PositionsCount { get; set; } = 1;
     public JobApprovalStatus ApprovalStatus { get; set; } = JobApprovalStatus.Draft;
@@ -34,6 +36,8 @@ public class Job : BaseEntity
     public string? BannedReason { get; set; }
     public int ViewCount { get; set; } = 0;
     public bool IsDeleted { get; set; } = false;
+    public long RankingNextRunVersion { get; set; }
+    public long RankingPublishedVersion { get; set; }
 
     // Navigation properties
     public Company Company { get; set; } = null!;

@@ -1,10 +1,20 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using FutureCV.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace FutureCV.Application.Common.Interfaces;
+
+public sealed record JobRankingScoreUpdate(
+    int MatchScore,
+    string? MatchExplanation,
+    string MatchedSkillsJson,
+    string MissingSkillsJson,
+    string AlgorithmVersion,
+    string? MatchStatus = null,
+    string? RequirementEvidenceJson = null);
 
 /// <summary>
 /// Contract for the EF Core DbContext exposed to the Application layer.
@@ -43,4 +53,11 @@ public interface IApplicationDbContext
 
     Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+    Task<long> AllocateJobRankingRunVersionAsync(Guid jobId, CancellationToken cancellationToken = default);
+    Task<bool> TryPublishJobRankingScoresAsync(
+        Guid jobId,
+        long runVersion,
+        IReadOnlyDictionary<Guid, JobRankingScoreUpdate> updates,
+        DateTime scoredAtUtc,
+        CancellationToken cancellationToken = default);
 }

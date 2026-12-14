@@ -241,6 +241,7 @@ export function jobService(): IJobService {
         method: "POST",
         body: req,
         auth: true,
+        timeoutMs: 90_000,
       }),
 
     previewMatch: (jobId, cvId, signal) =>
@@ -249,6 +250,7 @@ export function jobService(): IJobService {
         body: { cvId: cvId || null },
         auth: true,
         signal,
+        timeoutMs: 90_000,
       }),
 
     similar: async (id, categoryId, signal) =>

@@ -144,19 +144,78 @@ def compute_overall_match_score_v1(
     edu_res: EducationMatchResult,
     proj_res: ProjectRelevanceResult,
     semantic_score: float,
+    semantic_available: bool = True,
 ) -> OverallMatchScoreV1:
     """
-    Compute weighted total match score (0-100) under matching-v1-experimental.
+    Compute weighted total match score (0-100) using hybrid active weight normalization.
 
-    Formula (matching-v1-experimental, UNCALIBRATED EXPERIMENTAL WEIGHTS):
-    Score = (Skill * 0.40) + (Experience * 0.20) + (Education * 0.10) + (Project * 0.10) + (Semantic * 0.20)
+    Base weights: Skill 0.40, Experience 0.20, Education 0.10, Project 0.10, Semantic 0.20.
+    Inactive criteria (and unavailable semantic signal) are excluded from the denominator so
+    missing job criteria never inflate scores. If all structured criteria are inactive,
+    returns final_score = 0 consistently with the baseline scoring formula.
     """
+    skill_active = getattr(skill_res, "is_active", True)
+    exp_active = getattr(exp_res, "is_active", True)
+    edu_active = getattr(edu_res, "is_active", True)
+    proj_active = getattr(proj_res, "is_active", True)
+
+    if not skill_active and not exp_active and not edu_active:
+        return OverallMatchScoreV1(
+            final_score=0,
+            skill_score=skill_res.skill_score,
+            experience_score=exp_res.score,
+            education_score=edu_res.score,
+            project_score=proj_res.project_score,
+            semantic_score=semantic_score,
+            algorithm_version=MATCHING_V1_ALGORITHM_VERSION,
+            skill_weight=0.0,
+            experience_weight=0.0,
+            education_weight=0.0,
+            project_weight=0.0,
+            semantic_weight=0.0,
+        )
+
+    active_weights: dict[str, float] = {}
+    if skill_active:
+        active_weights["skill"] = V1_SKILL_WEIGHT
+    if exp_active:
+        active_weights["experience"] = V1_EXPERIENCE_WEIGHT
+    if edu_active:
+        active_weights["education"] = V1_EDUCATION_WEIGHT
+    if proj_active:
+        active_weights["project"] = V1_PROJECT_WEIGHT
+    if semantic_available:
+        active_weights["semantic"] = V1_SEMANTIC_WEIGHT
+
+    total_active_weight = sum(active_weights.values())
+    if total_active_weight <= 0.0:
+        return OverallMatchScoreV1(
+            final_score=0,
+            skill_score=skill_res.skill_score,
+            experience_score=exp_res.score,
+            education_score=edu_res.score,
+            project_score=proj_res.project_score,
+            semantic_score=semantic_score,
+            algorithm_version=MATCHING_V1_ALGORITHM_VERSION,
+            skill_weight=0.0,
+            experience_weight=0.0,
+            education_weight=0.0,
+            project_weight=0.0,
+            semantic_weight=0.0,
+        )
+
+    norm_skill = active_weights.get("skill", 0.0) / total_active_weight
+    norm_exp = active_weights.get("experience", 0.0) / total_active_weight
+    norm_edu = active_weights.get("education", 0.0) / total_active_weight
+    norm_proj = active_weights.get("project", 0.0) / total_active_weight
+    norm_semantic = active_weights.get("semantic", 0.0) / total_active_weight
+
     weighted_total = (
-        (skill_res.skill_score * V1_SKILL_WEIGHT)
-        + (exp_res.score * V1_EXPERIENCE_WEIGHT)
-        + (edu_res.score * V1_EDUCATION_WEIGHT)
-        + (proj_res.project_score * V1_PROJECT_WEIGHT)
-        + (semantic_score * V1_SEMANTIC_WEIGHT)
+        (skill_res.skill_score * norm_skill)
+        + (exp_res.score * norm_exp)
+        + (edu_res.score * norm_edu)
+        + (proj_res.project_score * norm_proj)
+        + (semantic_score * norm_semantic)
     )
 
     final_score = round(max(0.0, min(100.0, weighted_total)))
@@ -169,4 +228,9 @@ def compute_overall_match_score_v1(
         project_score=proj_res.project_score,
         semantic_score=semantic_score,
         algorithm_version=MATCHING_V1_ALGORITHM_VERSION,
+        skill_weight=round(norm_skill, 4),
+        experience_weight=round(norm_exp, 4),
+        education_weight=round(norm_edu, 4),
+        project_weight=round(norm_proj, 4),
+        semantic_weight=round(norm_semantic, 4),
     )

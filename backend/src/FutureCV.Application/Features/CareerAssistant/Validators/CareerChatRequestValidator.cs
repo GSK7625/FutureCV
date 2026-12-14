@@ -14,6 +14,7 @@ public sealed class CareerChatRequestValidator : AbstractValidator<CareerChatReq
         RuleFor(x => x.CvId).Must(x => x is null || x != Guid.Empty);
         RuleFor(x => x.JobId).Must(x => x is null || x != Guid.Empty);
         RuleFor(x => x.ConversationId).Must(x => x is null || x != Guid.Empty);
+        RuleFor(x => x.Intent).Must(x => x is null || CareerIntentValues.IsValid(x));
     }
 }
 

@@ -16,7 +16,9 @@ public sealed record CreateJobRequest(
     int? ExperienceYearsMax = null,
     DateTime? Deadline = null,
     int PositionsCount = 1,
-    List<JobSkillDto>? Skills = null);
+    List<JobSkillDto>? Skills = null,
+    string? EducationRequirementState = null,
+    string? EducationRequirement = null);
 
 public sealed record UpdateJobRequest(
     string Title,
@@ -34,7 +36,9 @@ public sealed record UpdateJobRequest(
     int? ExperienceYearsMax = null,
     DateTime? Deadline = null,
     int PositionsCount = 1,
-    List<JobSkillDto>? Skills = null);
+    List<JobSkillDto>? Skills = null,
+    string? EducationRequirementState = null,
+    string? EducationRequirement = null);
 
 public sealed record JobCompanyResponse(
     Guid Id,
@@ -75,7 +79,9 @@ public sealed record JobDetailResponse(
     int ViewCount,
     DateTime CreatedAt,
     DateTime? UpdatedAt,
-    IReadOnlyList<JobSkillResponse> Skills);
+    IReadOnlyList<JobSkillResponse> Skills,
+    string? EducationRequirementState = null,
+    string? EducationRequirement = null);
 
 public sealed record JobListResponse(
     Guid Id,

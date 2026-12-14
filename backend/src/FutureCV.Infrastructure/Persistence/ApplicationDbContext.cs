@@ -1,9 +1,13 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Globalization;
 using FutureCV.Application.Common.Interfaces;
 using FutureCV.Domain.Entities;
 using FutureCV.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace FutureCV.Infrastructure.Persistence;
@@ -17,6 +21,8 @@ namespace FutureCV.Infrastructure.Persistence;
 public class ApplicationDbContext
     : IdentityDbContext<AppUser, IdentityRole<Guid>, Guid>, IApplicationDbContext
 {
+    private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> InMemoryRankingLocks = new();
+
     public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options)
         : base(options)
     {
@@ -61,6 +67,165 @@ public class ApplicationDbContext
     {
         NormalizeAuditAndDateTimeProperties();
         return base.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<long> AllocateJobRankingRunVersionAsync(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        if (!Database.IsRelational())
+        {
+            var gate = InMemoryRankingLocks.GetOrAdd(jobId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                var job = await Jobs.FirstOrDefaultAsync(j => j.Id == jobId && !j.IsDeleted, cancellationToken)
+                    ?? throw new InvalidOperationException($"Job '{jobId}' was not found.");
+                job.RankingNextRunVersion += 1;
+                await SaveChangesAsync(cancellationToken);
+                Entry(job).State = EntityState.Detached;
+                return job.RankingNextRunVersion;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        var connection = Database.GetDbConnection();
+        var shouldClose = connection.State != ConnectionState.Open;
+        if (shouldClose)
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE "Jobs"
+                SET "RankingNextRunVersion" = "RankingNextRunVersion" + 1
+                WHERE "Id" = @jobId AND "IsDeleted" = FALSE
+                RETURNING "RankingNextRunVersion";
+                """;
+            if (Database.CurrentTransaction is not null)
+            {
+                command.Transaction = Database.CurrentTransaction.GetDbTransaction();
+            }
+
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@jobId";
+            parameter.Value = jobId;
+            command.Parameters.Add(parameter);
+
+            var result = await command.ExecuteScalarAsync(cancellationToken);
+            if (result is null || result is DBNull)
+            {
+                throw new InvalidOperationException($"Job '{jobId}' was not found when allocating ranking run version.");
+            }
+
+            return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            if (shouldClose)
+            {
+                await connection.CloseAsync();
+            }
+        }
+    }
+
+    public async Task<bool> TryPublishJobRankingScoresAsync(
+        Guid jobId,
+        long runVersion,
+        IReadOnlyDictionary<Guid, JobRankingScoreUpdate> updates,
+        DateTime scoredAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var utcTimestamp = scoredAtUtc.Kind == DateTimeKind.Utc
+            ? scoredAtUtc
+            : DateTime.SpecifyKind(scoredAtUtc, DateTimeKind.Utc);
+        var targetIds = updates.Keys.ToList();
+
+        if (!Database.IsRelational())
+        {
+            var gate = InMemoryRankingLocks.GetOrAdd(jobId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                var trackedJobEntry = ChangeTracker.Entries<Job>().FirstOrDefault(e => e.Entity.Id == jobId);
+                if (trackedJobEntry is not null)
+                {
+                    trackedJobEntry.State = EntityState.Detached;
+                }
+
+                var job = await Jobs.FirstOrDefaultAsync(j => j.Id == jobId && !j.IsDeleted, cancellationToken);
+                if (job is null || job.RankingPublishedVersion >= runVersion)
+                {
+                    return false;
+                }
+
+                job.RankingPublishedVersion = runVersion;
+                var apps = await Applications
+                    .Where(a => a.JobId == jobId && !a.IsDeleted && targetIds.Contains(a.Id))
+                    .ToListAsync(cancellationToken);
+                ApplyRankingUpdates(apps, updates, utcTimestamp);
+                await SaveChangesAsync(cancellationToken);
+                Entry(job).State = EntityState.Detached;
+                foreach (var app in apps)
+                {
+                    Entry(app).State = EntityState.Detached;
+                }
+                return true;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        await using var tx = await Database.BeginTransactionAsync(cancellationToken);
+        var claimed = await Jobs
+            .Where(j => j.Id == jobId && !j.IsDeleted && j.RankingPublishedVersion < runVersion)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.RankingPublishedVersion, runVersion)
+                .SetProperty(j => j.UpdatedAt, utcTimestamp),
+                cancellationToken);
+
+        if (claimed == 0)
+        {
+            await tx.RollbackAsync(cancellationToken);
+            return false;
+        }
+
+        var trackedApps = await Applications
+            .Where(a => a.JobId == jobId && !a.IsDeleted && targetIds.Contains(a.Id))
+            .ToListAsync(cancellationToken);
+        ApplyRankingUpdates(trackedApps, updates, utcTimestamp);
+
+        await SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+        return true;
+    }
+
+    private static void ApplyRankingUpdates(
+        IEnumerable<JobApplication> applications,
+        IReadOnlyDictionary<Guid, JobRankingScoreUpdate> updates,
+        DateTime scoredAtUtc)
+    {
+        foreach (var app in applications)
+        {
+            if (updates.TryGetValue(app.Id, out var update))
+            {
+                app.MatchScore = update.MatchScore;
+                app.MatchExplanation = update.MatchExplanation;
+                app.MatchedSkillsJson = update.MatchedSkillsJson;
+                app.MissingSkillsJson = update.MissingSkillsJson;
+                app.AiScoredAt = scoredAtUtc;
+                app.MatchScoreSource = "ai";
+                app.MatchAlgorithmVersion = update.AlgorithmVersion;
+                app.MatchStatus = update.MatchStatus;
+                app.RequirementEvidenceJson = update.RequirementEvidenceJson;
+            }
+        }
     }
 
     private void NormalizeAuditAndDateTimeProperties()

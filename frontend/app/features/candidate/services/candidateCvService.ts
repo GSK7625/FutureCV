@@ -51,6 +51,7 @@ export const candidateCvService = {
       method: "POST",
       auth: true,
       body: formData,
+      timeoutMs: 90_000,
     });
   },
 
@@ -92,6 +93,7 @@ export const candidateCvService = {
       method: "GET",
       auth: true,
       signal,
+      timeoutMs: 90_000,
     });
   },
 
@@ -103,6 +105,7 @@ export const candidateCvService = {
     return fetcher<CvAnalysisResponse>(`/api/candidate/cvs/${id}/analyze`, {
       method: "POST",
       auth: true,
+      timeoutMs: 90_000,
     });
   },
 };

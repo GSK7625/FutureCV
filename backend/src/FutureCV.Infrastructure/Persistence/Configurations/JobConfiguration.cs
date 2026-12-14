@@ -26,6 +26,14 @@ public class JobConfiguration : IEntityTypeConfiguration<Job>
             .HasMaxLength(10)
             .HasDefaultValue("VND");
 
+        builder.Property(j => j.EducationRequirementState)
+            .HasMaxLength(32)
+            .IsRequired(false);
+
+        builder.Property(j => j.EducationRequirement)
+            .HasMaxLength(100)
+            .IsRequired(false);
+
         builder.Property(j => j.ApprovalStatus)
             .HasConversion<string>()
             .IsRequired()
@@ -49,6 +57,12 @@ public class JobConfiguration : IEntityTypeConfiguration<Job>
 
         builder.Property(j => j.IsBanned)
             .HasDefaultValue(false);
+
+        builder.Property(j => j.RankingNextRunVersion)
+            .HasDefaultValue(0L);
+
+        builder.Property(j => j.RankingPublishedVersion)
+            .HasDefaultValue(0L);
 
         // Foreign Keys
         builder.HasOne(j => j.Company)

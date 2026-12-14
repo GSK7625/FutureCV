@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { IconCheck, IconExternalLink, IconFileText, IconHistory, IconSparkles } from "@tabler/icons-react";
 import { Avatar, Button, Modal, Skeleton } from "~/components/ui";
 import { QueryBoundary } from "~/components/shared/QueryBoundary";
+import { RequirementEvidenceList } from "~/components/shared/RequirementEvidenceList";
 import { useUIStore } from "~/stores/useUIStore";
 import {
   toSafeDocumentUrl,
@@ -81,7 +82,10 @@ export function ApplicationDetailsModal({ applicationId, onClose }: { applicatio
             </div>
 
             {/* AI Candidate Match Assessment */}
-            {(application.matchScore !== null || application.matchExplanation) && (
+            {(application.matchScore !== null ||
+              application.matchExplanation ||
+              application.matchStatus === "insufficient_job_data" ||
+              Boolean(application.requirementEvidence?.length)) && (
               <div className="rounded-default border border-gold/40 bg-gold/[0.04] p-3.5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -90,7 +94,11 @@ export function ApplicationDetailsModal({ applicationId, onClose }: { applicatio
                       Đánh giá mức độ phù hợp từ AI
                     </h4>
                   </div>
-                  {application.matchScore !== null && (
+                  {application.matchStatus === "insufficient_job_data" ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-slate-100 text-slate-700 border-slate-300">
+                      Chưa đủ dữ liệu để đánh giá
+                    </span>
+                  ) : application.matchScore !== null ? (
                     <span
                       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
                         application.matchScore >= 80
@@ -102,7 +110,7 @@ export function ApplicationDetailsModal({ applicationId, onClose }: { applicatio
                     >
                       {application.matchScore}% phù hợp
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 {application.matchExplanation && (
@@ -152,6 +160,12 @@ export function ApplicationDetailsModal({ applicationId, onClose }: { applicatio
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {application.requirementEvidence && application.requirementEvidence.length > 0 && (
+                  <div className="pt-2 border-t border-border-subtle/60">
+                    <RequirementEvidenceList items={application.requirementEvidence} />
                   </div>
                 )}
               </div>

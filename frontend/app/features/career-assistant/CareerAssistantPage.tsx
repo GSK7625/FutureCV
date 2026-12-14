@@ -3,12 +3,10 @@ import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   IconAlertCircle,
-  IconHistory,
-  IconPlus,
-  IconSend,
-  IconSparkles,
+  IconArrowUp,
+  IconRefresh,
 } from "@tabler/icons-react";
-import { Badge, Button, Modal } from "~/components/ui";
+import { Button, Modal } from "~/components/ui";
 import { useCandidateCvs } from "~/features/candidate/hooks/useCandidateCvs";
 import { useJobDetail } from "~/features/candidate/hooks/useJobDetail";
 import { usePreviewJobMatch } from "~/features/candidate/hooks/usePreviewJobMatch";
@@ -16,16 +14,17 @@ import type { Job } from "~/features/candidate/types";
 import { useAuthStore } from "~/stores/useAuthStore";
 import { useUIStore } from "~/stores/useUIStore";
 import { careerAssistantService } from "./careerAssistantService";
-import type { CareerConversationSummary, CareerMessage } from "./chat";
+import type { CareerConversationSummary, CareerIntent, CareerMessage } from "./chat";
 import { clearHistory, loadHistory, type SavedConversation } from "./history";
 import { ChatThread } from "./components/ChatThread";
-import { ContextMatchPanel } from "./components/ContextMatchPanel";
+import { ContextTopBar } from "./components/ContextTopBar";
 import { ConversationSidebar } from "./components/ConversationSidebar";
 import { JobPickerModal } from "./components/JobPickerModal";
+import { MatchInspectorPanel } from "./components/MatchInspectorPanel";
 
 export function CareerAssistantPage() {
   const userId = useAuthStore((state) => state.user?.id) ?? "";
-  const showToast = useUIStore((state) => state.showToast);
+  const showToast = useUIStore((s) => s.showToast);
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
 
@@ -33,6 +32,7 @@ export function CareerAssistantPage() {
   const [jobId, setJobId] = useState(params.get("jobId") ?? "");
   const [pickedJob, setPickedJob] = useState<Job | null>(null);
   const [question, setQuestion] = useState("");
+  const [selectedIntent, setSelectedIntent] = useState<CareerIntent | null>(null);
   const [messages, setMessages] = useState<CareerMessage[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [activeCvTitle, setActiveCvTitle] = useState<string | null>(null);
@@ -42,13 +42,17 @@ export function CareerAssistantPage() {
   const [suggestedFollowups, setSuggestedFollowups] = useState<string[]>([]);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
   const [failedQuestion, setFailedQuestion] = useState<string | null>(null);
+  const [failedIntent, setFailedIntent] = useState<CareerIntent | null>(null);
 
   const [localLegacy, setLocalLegacy] = useState<SavedConversation[]>([]);
   const [dismissedLegacyBanner, setDismissedLegacyBanner] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CareerConversationSummary | null>(null);
   const [jobPickerOpen, setJobPickerOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
 
   const abort = useRef<AbortController | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -70,8 +74,10 @@ export function CareerAssistantPage() {
     setActiveId(null);
     setMessages([]);
     setSuggestedFollowups([]);
+    setSelectedIntent(null);
     setPendingQuestion(null);
     setFailedQuestion(null);
+    setFailedIntent(null);
     setPageIndex(1);
     cvInitialized.current = false;
   }, [userId]);
@@ -86,15 +92,26 @@ export function CareerAssistantPage() {
     setCvId(preferred.id);
   }, [cvs.data, activeId, cvId]);
 
-  // Close mobile drawer on Escape
+  // Auto-resize composer textarea cleanly between 1 line and max 144px.
   useEffect(() => {
-    if (!mobileHistoryOpen) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [question]);
+
+  // Close mobile drawers on Escape
+  useEffect(() => {
+    if (!mobileHistoryOpen && !mobileInspectorOpen) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape") setMobileHistoryOpen(false);
+      if (event.key === "Escape") {
+        setMobileHistoryOpen(false);
+        setMobileInspectorOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mobileHistoryOpen]);
+  }, [mobileHistoryOpen, mobileInspectorOpen]);
 
   const conversationsQuery = useQuery({
     queryKey: ["career-assistant", "conversations", userId, pageIndex],
@@ -112,25 +129,30 @@ export function CareerAssistantPage() {
     setActiveCvTitle(null);
     setActiveJobTitle(null);
     setSuggestedFollowups([]);
+    setSelectedIntent(null);
     setPendingQuestion(null);
     setFailedQuestion(null);
+    setFailedIntent(null);
     setActionError("");
     chat.reset();
   };
 
   const chat = useMutation({
-    mutationFn: async (text: string) => {
+    mutationFn: async ({ text, intent }: { text: string; intent: CareerIntent | null }) => {
       abort.current?.abort();
       abort.current = new AbortController();
       setPendingQuestion(text);
       setFailedQuestion(null);
-      return careerAssistantService.chat(text, [], cvId, jobId, activeId, abort.current.signal);
+      setFailedIntent(null);
+      return careerAssistantService.chat(text, [], cvId, jobId, activeId, abort.current.signal, intent);
     },
-    onSuccess: (response, text) => {
+    onSuccess: (response, { text }) => {
       if (abort.current?.signal.aborted || useAuthStore.getState().user?.id !== userId) return;
       const wasNewConversation = !activeId;
       setPendingQuestion(null);
       setFailedQuestion(null);
+      setFailedIntent(null);
+      setSelectedIntent(null);
       setMessages((prev) => [
         ...prev,
         { role: "user", content: text },
@@ -143,9 +165,10 @@ export function CareerAssistantPage() {
       setQuestion("");
       invalidateConversations();
     },
-    onError: (_, text) => {
+    onError: (_, { text, intent }) => {
       setPendingQuestion(null);
       setFailedQuestion(text);
+      setFailedIntent(intent);
     },
     retry: false,
   });
@@ -159,8 +182,10 @@ export function CareerAssistantPage() {
       setActiveJobTitle(created.jobTitle ?? null);
       setMessages([]);
       setSuggestedFollowups([]);
+      setSelectedIntent(null);
       setPendingQuestion(null);
       setFailedQuestion(null);
+      setFailedIntent(null);
       setQuestion("");
       setActionError("");
       setPageIndex(1);
@@ -183,8 +208,10 @@ export function CareerAssistantPage() {
       setActiveJobTitle(detail.jobTitle ?? null);
       setMessages(detail.messages.map((m) => ({ role: m.role, content: m.content })));
       setSuggestedFollowups([]);
+      setSelectedIntent(null);
       setPendingQuestion(null);
       setFailedQuestion(null);
+      setFailedIntent(null);
       setQuestion("");
       setActionError("");
       setMobileHistoryOpen(false);
@@ -258,6 +285,9 @@ export function CareerAssistantPage() {
     setJobId(nextJobId);
     setPickedJob(job);
     setActiveJobTitle(job?.title ?? null);
+    if (!nextJobId) {
+      setMobileInspectorOpen(false);
+    }
     if (activeId) {
       const hadMessages = messages.length > 0;
       resetToDraftSession();
@@ -267,17 +297,31 @@ export function CareerAssistantPage() {
     }
   };
 
-  const handlePickPrompt = (prompt: string) => {
-    setQuestion(prompt);
-    window.requestAnimationFrame(() => {
-      textareaRef.current?.focus();
-    });
+  const handleToggleInspector = () => {
+    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
+      setInspectorOpen((prev) => !prev);
+    } else {
+      setMobileInspectorOpen((prev) => !prev);
+    }
+  };
+
+  const busy =
+    chat.isPending ||
+    openConversation.isPending ||
+    createConversation.isPending ||
+    renameConversation.isPending ||
+    deleteConversation.isPending;
+
+  const handleSendPrompt = (prompt: string, intent?: CareerIntent | null) => {
+    const trimmed = prompt.trim();
+    if (!trimmed || busy) return;
+    chat.mutate({ text: trimmed, intent: intent ?? null });
   };
 
   const submitQuestion = () => {
     const trimmed = question.trim();
     if (!trimmed || busy) return;
-    chat.mutate(trimmed);
+    chat.mutate({ text: trimmed, intent: selectedIntent });
   };
 
   const handleFormSubmit = (event: FormEvent) => {
@@ -299,12 +343,8 @@ export function CareerAssistantPage() {
         ? jobDetail.data
         : null;
 
-  const busy =
-    chat.isPending ||
-    openConversation.isPending ||
-    createConversation.isPending ||
-    renameConversation.isPending ||
-    deleteConversation.isPending;
+  const resolvedCvTitle = selectedCv?.title || activeCvTitle || null;
+  const resolvedJobTitle = resolvedJob?.title || activeJobTitle || null;
 
   const sidebarProps = {
     conversationsData: conversationsQuery.data,
@@ -331,81 +371,44 @@ export function CareerAssistantPage() {
   };
 
   return (
-    <section className="space-y-4" aria-labelledby="career-title">
-      {/* Page Header */}
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 id="career-title" className="text-headline-md sm:text-headline font-bold text-navy">
-              Trợ lý nghề nghiệp AI
-            </h1>
-            <Badge variant="gold" shape="pill">
-              <IconSparkles size={12} />
-              FutureCV AI
-            </Badge>
-          </div>
-          <p className="mt-1 text-label text-ink-variant">
-            Đánh giá độ phù hợp CV &amp; JD, phân tích kỹ năng thiếu, tối ưu Career Summary, viết Cover Letter và lộ trình nghề nghiệp.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 lg:hidden">
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setMobileHistoryOpen(true)}
-            aria-label="Mở lịch sử hội thoại"
-          >
-            <IconHistory size={16} />
-            <span>
-              Lịch sử
-              {conversationsQuery.data ? ` (${conversationsQuery.data.totalCount})` : ""}
-            </span>
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy || createConversation.isPending}
-            onClick={() => createConversation.mutate()}
-          >
-            <IconPlus size={16} />
-            <span>Mới</span>
-          </Button>
-        </div>
-      </header>
-
+    <section
+      className="flex flex-1 min-h-0 flex-col gap-2.5 h-[calc(100vh-5.5rem)] lg:h-full"
+      aria-labelledby="career-title"
+    >
       {actionError && (
         <div
           role="alert"
-          className="flex items-center justify-between gap-3 rounded-default border border-danger/25 bg-danger/5 px-4 py-3 text-label text-danger"
+          className="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger/5 px-4 py-2.5 text-xs text-danger"
         >
           <span className="inline-flex items-center gap-2">
-            <IconAlertCircle size={17} className="shrink-0" />
+            <IconAlertCircle size={16} className="shrink-0" />
             {actionError}
           </span>
           <button
             type="button"
             onClick={() => setActionError("")}
-            className="text-label-sm font-semibold underline cursor-pointer"
+            className="font-semibold underline cursor-pointer"
           >
             Đóng
           </button>
         </div>
       )}
 
-      {/* Main Split Workbench */}
-      <div className="flex min-h-[640px] lg:h-[calc(100vh-13rem)] overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-surface">
-        {/* Desktop Sidebar */}
-        <aside
-          aria-labelledby="career-history-title"
-          className="hidden w-80 shrink-0 border-r border-border-subtle lg:block"
-        >
-          <ConversationSidebar {...sidebarProps} />
-        </aside>
+      {/* Main 3-Pane AI Workbench */}
+      <div className="flex flex-1 min-h-0 overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-sm">
+        {/* Left Pane: Collapsible History Sidebar */}
+        {sidebarOpen && (
+          <aside
+            aria-labelledby="career-history-title"
+            className="hidden w-64 shrink-0 border-r border-border-subtle lg:block"
+          >
+            <ConversationSidebar {...sidebarProps} />
+          </aside>
+        )}
 
-        {/* Chat Workspace */}
-        <div className="flex min-w-0 flex-1 flex-col bg-background/40">
-          <ContextMatchPanel
+        {/* Center Pane: Slim Context Top Bar + Expansive Chat Thread + Auto-Growing Composer */}
+        <div className="flex min-w-0 flex-1 flex-col bg-surface-low/35">
+          <ContextTopBar
             cvs={cvs.data ?? []}
             cvsLoading={cvs.isLoading}
             cvsError={cvs.error}
@@ -423,7 +426,12 @@ export function CareerAssistantPage() {
             matchLoading={matchPreview.isLoading || matchPreview.isFetching}
             matchError={matchPreview.error}
             canShowMatch={canShowMatch}
-            onRetryMatch={() => void matchPreview.refetch()}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={handleToggleInspector}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
+            onOpenMobileHistory={() => setMobileHistoryOpen(true)}
+            conversationCount={conversationsQuery.data?.totalCount}
             busy={busy}
           />
 
@@ -432,69 +440,103 @@ export function CareerAssistantPage() {
             activeId={activeId}
             detailLoading={openConversation.isPending}
             chatPending={chat.isPending}
+            busy={busy}
             pendingQuestion={pendingQuestion}
             chatError={chat.error}
             failedQuestion={failedQuestion}
             suggestedFollowups={suggestedFollowups}
-            onPickPrompt={handlePickPrompt}
+            selectedCvTitle={resolvedCvTitle}
+            selectedJobTitle={resolvedJobTitle}
+            onSendPrompt={handleSendPrompt}
             onRetryFailed={() => {
-              if (failedQuestion && !busy) chat.mutate(failedQuestion);
+              if (failedQuestion && !busy) chat.mutate({ text: failedQuestion, intent: failedIntent });
             }}
             onCopySuccess={(label) => showToast(label, "success")}
           />
 
-          {/* Input Composer */}
+          {/* Compact Auto-Resizing Chat Composer */}
           <form
             onSubmit={handleFormSubmit}
-            className="border-t border-border-subtle bg-surface p-3 sm:p-4"
+            className="shrink-0 border-t border-border-subtle bg-surface px-3 py-2.5 sm:px-6 sm:py-3"
           >
-            <label htmlFor="career-question" className="sr-only">
-              Câu hỏi của bạn
-            </label>
-            <div className="rounded-lg border border-border-strong bg-white p-2 transition-colors focus-within:border-gold focus-within:ring-2 focus-within:ring-gold/15">
-              <textarea
-                ref={textareaRef}
-                id="career-question"
-                rows={3}
-                maxLength={4000}
-                value={question}
-                disabled={chat.isPending}
-                onChange={(event) => setQuestion(event.target.value)}
-                onKeyDown={handleTextareaKeyDown}
-                placeholder="Nhập câu hỏi về CV, điểm phù hợp, Cover Letter hoặc lộ trình phát triển… (Enter để gửi, Shift+Enter xuống dòng)"
-                aria-describedby="career-question-help"
-                className="w-full resize-none bg-transparent px-2 py-1 text-label text-ink placeholder:text-ink-muted/80 disabled:opacity-60"
-              />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2 px-1">
-                <p id="career-question-help" className="text-[11px] text-ink-muted">
-                  {question.length}/4000 ký tự • Không nhập mật khẩu hoặc thông tin nhạy cảm • AI có thể sai sót, hãy kiểm tra lại.
-                </p>
-                <div className="flex items-center gap-2">
+            <div className="mx-auto w-full max-w-3xl space-y-1.5">
+              <label htmlFor="career-question" className="sr-only">
+                Câu hỏi của bạn
+              </label>
+              <div className="flex items-end gap-2 rounded-2xl border border-border-strong bg-white px-3 py-2 shadow-2xs transition-colors focus-within:border-gold focus-within:ring-2 focus-within:ring-gold/15">
+                <textarea
+                  ref={textareaRef}
+                  id="career-question"
+                  rows={1}
+                  maxLength={4000}
+                  value={question}
+                  disabled={chat.isPending}
+                  onChange={(event) => {
+                    setQuestion(event.target.value);
+                    setSelectedIntent(null);
+                  }}
+                  onKeyDown={handleTextareaKeyDown}
+                  placeholder="Hỏi trợ lý AI về CV, điểm phù hợp, Cover Letter hoặc lộ trình phát triển..."
+                  aria-describedby="career-question-help"
+                  className="max-h-36 min-h-[24px] flex-1 resize-none overflow-y-auto bg-transparent py-1 text-sm text-ink placeholder:text-ink-muted/80 focus:outline-none disabled:opacity-60"
+                />
+
+                <div className="flex shrink-0 items-center gap-1.5">
                   {(messages.length > 0 || activeId) && (
-                    <Button
+                    <button
                       type="button"
-                      size="sm"
-                      variant="ghost"
                       disabled={busy}
                       onClick={resetToDraftSession}
+                      title="Bắt đầu phiên trò chuyện mới"
+                      className="inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-ink-muted hover:bg-surface-low hover:text-navy transition-colors disabled:opacity-40 cursor-pointer"
                     >
-                      Phiên mới
-                    </Button>
+                      <IconRefresh size={13} />
+                      <span className="hidden sm:inline">Phiên mới</span>
+                    </button>
                   )}
-                  <Button
+
+                  <button
                     type="submit"
-                    size="sm"
-                    variant="primary"
                     disabled={busy || !question.trim()}
+                    aria-label={chat.isPending ? "Đang gửi câu hỏi" : "Gửi câu hỏi"}
+                    title="Gửi câu hỏi (Enter)"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-navy text-white transition-all hover:bg-navy-secondary active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
-                    <IconSend size={15} />
-                    <span>{chat.isPending ? "Đang gửi…" : "Gửi câu hỏi"}</span>
-                  </Button>
+                    {chat.isPending ? (
+                      <span
+                        className="h-3.5 w-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <IconArrowUp size={16} />
+                    )}
+                  </button>
                 </div>
+              </div>
+
+              <div id="career-question-help" className="flex items-center justify-between px-1 text-[11px] text-ink-muted">
+                <span>Enter để gửi · Shift+Enter xuống dòng · AI có thể sai sót, hãy kiểm tra lại.</span>
+                <span className="hidden sm:inline tabular-nums">{question.length}/4000</span>
               </div>
             </div>
           </form>
         </div>
+
+        {/* Right Pane (xl+): Dedicated Match & Evidence Inspector */}
+        {canShowMatch && inspectorOpen && (
+          <aside
+            aria-label="Bảng đối chiếu CV và JD"
+            className="hidden xl:flex xl:w-[370px] shrink-0 border-l border-border-subtle flex-col"
+          >
+            <MatchInspectorPanel
+              matchPreview={matchPreview.data}
+              matchLoading={matchPreview.isLoading || matchPreview.isFetching}
+              matchError={matchPreview.error}
+              onRetryMatch={() => void matchPreview.refetch()}
+              onClose={() => setInspectorOpen(false)}
+            />
+          </aside>
+        )}
       </div>
 
       {/* Mobile Slide-Over History Drawer */}
@@ -514,6 +556,31 @@ export function CareerAssistantPage() {
             <ConversationSidebar
               {...sidebarProps}
               onCloseMobileDrawer={() => setMobileHistoryOpen(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Tablet/Mobile Slide-Over Match & Evidence Drawer */}
+      {canShowMatch && mobileInspectorOpen && (
+        <div
+          className="fixed inset-0 z-overlay flex justify-end xl:hidden bg-navy/40 backdrop-blur-[4px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setMobileInspectorOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Đối chiếu CV và JD"
+            className="h-full w-full max-w-md bg-surface shadow-overlay"
+          >
+            <MatchInspectorPanel
+              matchPreview={matchPreview.data}
+              matchLoading={matchPreview.isLoading || matchPreview.isFetching}
+              matchError={matchPreview.error}
+              onRetryMatch={() => void matchPreview.refetch()}
+              onClose={() => setMobileInspectorOpen(false)}
             />
           </div>
         </div>
