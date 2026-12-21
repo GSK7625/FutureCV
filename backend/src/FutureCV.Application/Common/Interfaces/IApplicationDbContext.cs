@@ -36,6 +36,7 @@ public interface IApplicationDbContext
     DbSet<Certificate> Certificates { get; }
     DbSet<Project> Projects { get; }
     DbSet<AuditLog> AuditLogs { get; }
+    DbSet<SystemSettings> SystemSettings { get; }
 
     DbSet<Location> Locations { get; }
     DbSet<JobCategory> JobCategories { get; }

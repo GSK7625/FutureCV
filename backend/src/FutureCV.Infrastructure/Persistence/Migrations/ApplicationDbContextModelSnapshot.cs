@@ -1279,6 +1279,68 @@ namespace FutureCV.Infrastructure.Persistence.Migrations
                     b.ToTable("Skills", (string)null);
                 });
 
+            modelBuilder.Entity("FutureCV.Domain.Entities.SystemSettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContactAddress")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("RequireApprovalForVerifiedCompanies")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SiteDescription")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("SiteName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("SupportEmail")
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<string>("SupportPhone")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SystemSettings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_SystemSettings_Singleton", "\"Id\" = '00000000-0000-7000-8000-000000000001'::uuid");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("00000000-0000-7000-8000-000000000001"),
+                            ContactAddress = "Hà Nội & TP. Hồ Chí Minh",
+                            CreatedAt = new DateTime(1970, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            RequireApprovalForVerifiedCompanies = false,
+                            SiteDescription = "Nền tảng tuyển dụng và tạo CV ứng dụng AI hàng đầu tại Việt Nam. Kết nối nhân tài với hàng nghìn doanh nghiệp uy tín.",
+                            SiteName = "FutureCV",
+                            SupportEmail = "hotro@futurecv.vn",
+                            SupportPhone = "024 6680 5588",
+                            Version = 0L
+                        });
+                });
+
             modelBuilder.Entity("FutureCV.Infrastructure.Identity.AppUser", b =>
                 {
                     b.Property<Guid>("Id")

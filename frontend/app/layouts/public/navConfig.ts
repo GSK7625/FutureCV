@@ -75,12 +75,4 @@ export const FOOTER_SECTIONS = [
       { label: "Giải pháp AI ATS", href: "/register" },
     ],
   },
-  {
-    title: "Liên hệ hỗ trợ",
-    items: [
-      "Hotline: 024 6680 5588",
-      "Email: hotro@futurecv.vn",
-      "Địa chỉ: Hà Nội & TP. Hồ Chí Minh",
-    ],
-  },
 ];

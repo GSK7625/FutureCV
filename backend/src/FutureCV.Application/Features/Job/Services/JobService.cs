@@ -38,8 +38,12 @@ public class JobService : IJobService
         if (employer.CompanyId == Guid.Empty || employer.Company is null)
             return ServiceResult.Failure<JobDetailResponse>("Employer is not linked to any company. Please register company first.");
 
-        // 2. Determine approval status: Verified companies post Approved jobs, others are Pending
-        var initialApprovalStatus = employer.Company.VerifiedStatus == CompanyVerificationStatus.Verified
+        // 2. Apply the current moderation policy to newly created jobs only.
+        var requireApproval = await _context.SystemSettings.AsNoTracking()
+            .Where(s => s.Id == SystemSettings.SingletonId)
+            .Select(s => s.RequireApprovalForVerifiedCompanies)
+            .SingleOrDefaultAsync(cancellationToken);
+        var initialApprovalStatus = employer.Company.VerifiedStatus == CompanyVerificationStatus.Verified && !requireApproval
             ? JobApprovalStatus.Approved
             : JobApprovalStatus.Pending;
 

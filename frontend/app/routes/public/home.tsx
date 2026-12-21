@@ -24,6 +24,7 @@ import { useJobMasterData } from "~/features/candidate/hooks/useJobMasterData";
 import { JobSearchBar } from "~/features/candidate/components/job-list/JobSearchBar";
 import { formatNumber } from "~/utils";
 import type { Job } from "~/features/candidate/types";
+import { usePublicSettings } from "~/features/settings/hooks/usePublicSettings";
 
 const industries = [
   { icon: IconCode, label: "IT / Phần mềm", count: 1245 },
@@ -88,6 +89,7 @@ const AnimatedJobCard = memo(function AnimatedJobCard({
 });
 
 export default function HomePage() {
+  const settings = usePublicSettings();
   const navigate = useNavigate();
   const reduceMotion = useReducedMotion();
   const { data: masterData, isLoading: loadingMasterData } = useJobMasterData();
@@ -461,28 +463,28 @@ export default function HomePage() {
           <div className="flex flex-col overflow-hidden rounded-xl bg-surface md:flex-row">
             <div className="w-full bg-white p-8 md:w-3/5 md:p-12">
               <h3 className="mb-8 text-3xl font-bold text-navy">
-                Tìm việc khó đã có <span className="text-gold">FutureCV</span>
+                Tìm việc khó đã có <span className="text-gold">{settings.siteName}</span>
               </h3>
-              <div className="mb-8 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-                <div className="flex items-center rounded-full bg-navy p-1 pr-6">
-                  <span className="px-4 font-semibold text-white">1900 068 889 | Nhánh 2</span>
+              {settings.supportPhone && <div className="mb-8 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                <div className="flex max-w-full flex-wrap items-center rounded-2xl bg-navy p-1 pr-6">
+                  <span className="px-4 font-semibold text-white">{settings.supportPhone}</span>
                   <a
-                    href="tel:1900068889"
+                    href={`tel:${settings.supportPhone.replace(/[^+0-9]/g, "")}`}
                     className="ml-2 flex items-center gap-2 rounded-full bg-white px-6 py-2 font-bold text-navy transition-colors hover:bg-surface-low"
                   >
                     <IconPhone size={16} stroke={2} /> GỌI NGAY
                   </a>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-body text-ink-variant">
+              </div>}
+              {settings.supportEmail && <div className="flex flex-wrap items-center gap-2 text-body text-ink-variant">
                 <span>Email hỗ trợ Ứng viên:</span>
                 <a
-                  href="mailto:hotro@futurecv.vn"
-                  className="flex items-center gap-1 font-bold text-navy underline decoration-gold hover:text-gold"
+                  href={`mailto:${settings.supportEmail}`}
+                  className="flex items-center gap-1 break-all font-bold text-navy underline decoration-gold hover:text-gold"
                 >
-                  <IconMail size={16} stroke={1.8} /> hotro@futurecv.vn
+                  <IconMail size={16} stroke={1.8} /> {settings.supportEmail}
                 </a>
-              </div>
+              </div>}
             </div>
             <div className="relative flex min-h-[240px] w-full items-end justify-center bg-[#f0f4f8] md:w-2/5">
               <div className="absolute right-10 top-1/4 z-30 flex items-center gap-2 rounded-full bg-navy px-4 py-2 text-label-sm shadow-lg">
@@ -490,7 +492,7 @@ export default function HomePage() {
                 Xin chào
               </div>
               <div className="absolute bottom-1/4 left-10 z-30 flex items-center gap-2 rounded-full bg-gold px-4 py-2 text-label-sm shadow-lg">
-                FutureCV có thể giúp bạn điều gì?
+                {settings.siteName} có thể giúp bạn điều gì?
               </div>
               <IconSparkles
                 size={96}

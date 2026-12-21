@@ -42,6 +42,7 @@ public class ApplicationDbContext
     public DbSet<Certificate> Certificates => Set<Certificate>();
     public DbSet<Project> Projects => Set<Project>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<SystemSettings> SystemSettings => Set<SystemSettings>();
 
     public DbSet<Location> Locations => Set<Location>();
     public DbSet<JobCategory> JobCategories => Set<JobCategory>();

@@ -23,8 +23,10 @@ import { MobileNavDrawer } from "./MobileNavDrawer";
 import { CandidateProfileMenu } from "~/features/candidate/components/CandidateProfileMenu";
 import { authService } from "~/features/auth/services/authService";
 import { queryClient } from "~/lib/queryClient";
+import { usePublicSettings } from "~/features/settings/hooks/usePublicSettings";
 
 export const PublicHeader = memo(function PublicHeader() {
+  const settings = usePublicSettings();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [jobDropdownOpen, setJobDropdownOpen] = useState(false);
   const [cvDropdownOpen, setCvDropdownOpen] = useState(false);
@@ -90,7 +92,7 @@ export const PublicHeader = memo(function PublicHeader() {
         {/* Logo & Navigation */}
         <div className="flex items-center gap-6 lg:gap-8">
           <Link to="/" className="flex items-center">
-            <img src="/Logo.png" alt="FutureCV" className="h-7 w-auto object-contain md:h-8" />
+            {settings.siteName === "FutureCV" ? <img src="/Logo.png" alt={settings.siteName} className="h-7 w-auto object-contain md:h-8" /> : <span className="max-w-56 break-words text-xl font-bold text-navy">{settings.siteName}</span>}
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex" aria-label="Điều hướng chính">

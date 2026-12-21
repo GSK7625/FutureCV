@@ -32,6 +32,7 @@ export default function AuditLogsPage() {
       "Job.Approved": { variant: "success", label: "Duyệt tin tuyển dụng" },
       "Job.Rejected": { variant: "danger", label: "Từ chối tin tuyển dụng" },
       "Admin.Login": { variant: "navy", label: "Đăng nhập Admin" },
+      "UpdateSystemSettings": { variant: "navy", label: "Cập nhật cấu hình hệ thống" },
     };
     const { variant, label } = config[action] || { variant: "neutral" as const, label: action };
     return <Badge variant={variant}>{label}</Badge>;
@@ -61,6 +62,18 @@ export default function AuditLogsPage() {
   const renderPayloadSummary = (payloadJson: string | null) => {
     const payload = parsePayload(payloadJson);
     if (!payload) return <span className="text-ink-muted">—</span>;
+
+    if (payload.Before && payload.After) {
+      const labels: Record<string, string> = {
+        SiteName: "Tên website", SiteDescription: "Giới thiệu", SupportEmail: "Email hỗ trợ",
+        SupportPhone: "Số điện thoại", ContactAddress: "Địa chỉ", RequireApprovalForVerifiedCompanies: "Yêu cầu duyệt tin",
+      };
+      const changed = Object.keys(labels).filter(key => payload.Before[key] !== payload.After[key]);
+      const valueText = (value: unknown) => typeof value === "boolean" ? value ? "Bật" : "Tắt" : String(value ?? "Để trống");
+      return <details className="max-w-sm text-label-sm"><summary className="cursor-pointer text-navy">Xem {changed.length} thay đổi</summary>
+        <dl className="mt-2 space-y-2">{changed.map(key => <div key={key}><dt className="font-medium">{labels[key]}</dt><dd className="break-words whitespace-pre-wrap text-ink-muted">{valueText(payload.Before[key])} → {valueText(payload.After[key])}</dd></div>)}</dl>
+      </details>;
+    }
 
     const entries = Object.entries(payload).slice(0, 2);
     return (
