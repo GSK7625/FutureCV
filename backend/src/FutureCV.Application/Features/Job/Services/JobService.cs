@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FutureCV.Application.Features.Job.Services;
 
+using FutureCV.Domain.Constants;
 using FutureCV.Domain.Entities;
 using FutureCV.Domain.Enums;
 
@@ -42,6 +43,10 @@ public class JobService : IJobService
             ? JobApprovalStatus.Approved
             : JobApprovalStatus.Pending;
 
+        var (educationState, educationRequirement) = JobEducationRequirements.Normalize(
+            request.EducationRequirementState,
+            request.EducationRequirement);
+
         // 3. Initialize Job entity
         var job = new Job
         {
@@ -60,6 +65,8 @@ public class JobService : IJobService
             SalaryCurrency     = string.IsNullOrWhiteSpace(request.SalaryCurrency) ? "VND" : request.SalaryCurrency.ToUpperInvariant(),
             ExperienceYearsMin = request.ExperienceYearsMin,
             ExperienceYearsMax = request.ExperienceYearsMax,
+            EducationRequirementState = educationState,
+            EducationRequirement      = educationRequirement,
             Deadline           = NormalizeUtc(request.Deadline),
             PositionsCount     = request.PositionsCount <= 0 ? 1 : request.PositionsCount,
             ApprovalStatus     = initialApprovalStatus,
@@ -103,6 +110,10 @@ public class JobService : IJobService
         var (job, error) = await FindJobWithOwnershipAsync(userId, jobId, cancellationToken);
         if (error is not null) return error;
 
+        var (educationState, educationRequirement) = JobEducationRequirements.Normalize(
+            request.EducationRequirementState,
+            request.EducationRequirement);
+
         // 2. Update job properties
         job!.Title              = request.Title.Trim();
         job.Description         = request.Description;
@@ -117,6 +128,8 @@ public class JobService : IJobService
         job.SalaryCurrency      = string.IsNullOrWhiteSpace(request.SalaryCurrency) ? "VND" : request.SalaryCurrency.ToUpperInvariant();
         job.ExperienceYearsMin  = request.ExperienceYearsMin;
         job.ExperienceYearsMax  = request.ExperienceYearsMax;
+        job.EducationRequirementState = educationState;
+        job.EducationRequirement      = educationRequirement;
         job.Deadline            = NormalizeUtc(request.Deadline);
         job.PositionsCount      = request.PositionsCount <= 0 ? 1 : request.PositionsCount;
 
@@ -633,7 +646,9 @@ public class JobService : IJobService
         j.ViewCount,
         j.CreatedAt,
         j.UpdatedAt,
-        j.JobSkills.Select(MapToJobSkillResponse).ToList()
+        j.JobSkills.Select(MapToJobSkillResponse).ToList(),
+        j.EducationRequirementState ?? JobEducationRequirements.StateUnspecified,
+        j.EducationRequirement
     );
 
     private static JobSkillResponse MapToJobSkillResponse(JobSkill js) => new(

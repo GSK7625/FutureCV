@@ -1,3 +1,11 @@
+export type CareerIntent =
+  | "job_match_evaluation"
+  | "skill_gap_analysis"
+  | "rewrite_career_summary"
+  | "cover_letter"
+  | "learning_roadmap"
+  | "general_counseling";
+
 export interface CareerMessage { role: "user" | "assistant"; content: string }
 export interface CareerChatResponse { reply: string; suggestedFollowups: string[]; conversationId?: string | null }
 
@@ -40,6 +48,7 @@ export function prepareChat(
   cvId?: string,
   jobId?: string,
   conversationId?: string | null,
+  intent?: CareerIntent | null,
 ) {
   const question = message.trim();
   if (!question || question.length > 4000) throw new Error("Câu hỏi cần từ 1 đến 4000 ký tự.");
@@ -49,5 +58,6 @@ export function prepareChat(
     cvId: cvId || null,
     jobId: jobId || null,
     conversationId: conversationId || null,
+    intent: intent || null,
   };
 }

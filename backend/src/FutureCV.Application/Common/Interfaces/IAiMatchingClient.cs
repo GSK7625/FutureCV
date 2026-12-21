@@ -18,5 +18,12 @@ public interface IAiMatchingClient
         AiCandidateRankRequest request,
         string? correlationId = null,
         CancellationToken cancellationToken = default);
+
+    Task<ServiceResult<AiMatchingConfigDto>> GetMatchingConfigAsync(
+        string? correlationId = null,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(ServiceResult.Failure<AiMatchingConfigDto>(
+            "Matching configuration endpoint is not implemented by this client.",
+            ServiceErrorType.Infrastructure));
 }
 

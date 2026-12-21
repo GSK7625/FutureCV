@@ -211,7 +211,7 @@ public class ApplicationService : IApplicationService
             .Select(h => new ApplicationStatusTimelineItem(h.FromStatus, h.ToStatus, h.Reason, h.ChangedAt))
             .ToList();
 
-        var response = new CandidateApplicationDetailResponse(
+        var candidateDetail = new CandidateApplicationDetailResponse(
             application.Id,
             application.JobId,
             application.Job.Title,
@@ -231,7 +231,7 @@ public class ApplicationService : IApplicationService
             timeline
         );
 
-        return ServiceResult.Success(response);
+        return ServiceResult.Success(candidateDetail);
     }
 
     public async Task<ServiceResult<bool>> WithdrawApplicationAsync(
@@ -510,7 +510,7 @@ public class ApplicationService : IApplicationService
         // ---------------------------------------------------------------------
         if (_aiOptions.PreviewAiEnabled)
         {
-            var authoritativeResponse = await ExecuteAuthoritativeAiMatchingAsync(selectedCv.Id, job, legacyResponse, cancellationToken);
+            var authoritativeResponse = await ExecuteAuthoritativeAiMatchingAsync(selectedCv, job, legacyResponse, cancellationToken);
             return ServiceResult.Success(authoritativeResponse);
         }
 
@@ -523,11 +523,12 @@ public class ApplicationService : IApplicationService
     }
 
     private async Task<JobMatchPreviewResponse> ExecuteAuthoritativeAiMatchingAsync(
-        Guid cvId,
+        CandidateCv cv,
         Job job,
         JobMatchPreviewResponse legacyResponse,
         CancellationToken cancellationToken)
     {
+        var cvId = cv.Id;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -572,7 +573,9 @@ public class ApplicationService : IApplicationService
                 return legacyResponse;
             }
 
-            var aiRequest = AiMatchingMapper.ToAiMatchRequest(structuredCvData, job);
+            var cvSource = AiMatchingMapper.ResolveCvSource(cv, isProfileFallback: false);
+            var cvPages = AiMatchingMapper.ToAiCvPages(structuredCvData, cvSource);
+            var aiRequest = AiMatchingMapper.ToAiMatchRequest(structuredCvData, job, cvSource, cvPages);
             var aiResult = await _aiMatchingClient.MatchAsync(aiRequest, cancellationToken: cancellationToken);
 
             if (!aiResult.IsSuccess || aiResult.Data is null)
@@ -630,7 +633,10 @@ public class ApplicationService : IApplicationService
                 matchResult.ProjectDomainRelevance,
                 IsAiPreview: true,
                 MatchSource: "ai",
-                ExplanationDetails: matchResult.ExplanationDetails
+                ExplanationDetails: matchResult.ExplanationDetails,
+                MatchStatus: matchResult.Status,
+                MatchWarning: matchResult.Warning,
+                RequirementEvidence: MapRequirementEvidence(matchResult.RequirementEvidence)
             );
 
         }
@@ -795,7 +801,10 @@ public class ApplicationService : IApplicationService
         var pageSize = filter.PageSize is < 1 or > 100 ? 10 : filter.PageSize;
 
         var orderedQuery = string.Equals(filter.SortBy, "match_score", StringComparison.OrdinalIgnoreCase)
-            ? query.OrderByDescending(a => a.MatchScore ?? 0).ThenByDescending(a => a.AppliedAt)
+            ? query
+                .OrderBy(a => a.MatchStatus == "insufficient_job_data" ? 1 : 0)
+                .ThenByDescending(a => a.MatchScore ?? 0)
+                .ThenByDescending(a => a.AppliedAt)
             : query.OrderByDescending(a => a.AppliedAt);
 
         var items = await orderedQuery
@@ -815,7 +824,8 @@ public class ApplicationService : IApplicationService
                 a.Rating,
                 a.EvaluationLabel,
                 a.MatchScore,
-                a.AppliedAt
+                a.AppliedAt,
+                a.MatchStatus
             ))
             .ToListAsync(cancellationToken);
 
@@ -859,7 +869,9 @@ public class ApplicationService : IApplicationService
             matchedSkills,
             missingSkills,
             application.AppliedAt,
-            timeline
+            timeline,
+            application.MatchStatus,
+            DeserializeRequirementEvidence(application.RequirementEvidenceJson)
         );
 
         return ServiceResult.Success(response);
@@ -974,7 +986,8 @@ public class ApplicationService : IApplicationService
                     a.Cv.FileUrl,
                     daysInStage,
                     stageAlert,
-                    lastStatusChangedAt
+                    lastStatusChangedAt,
+                    a.MatchStatus
                 );
             }).ToList();
 
@@ -1219,16 +1232,133 @@ public class ApplicationService : IApplicationService
         return ServiceResult.Success(fullBytes);
     }
 
+    private const int MaxAiRankingBatchSize = 100;
+
+    private async Task<List<JobApplication>> LoadApplicationsForRankingAsync(
+        Guid jobId,
+        CancellationToken cancellationToken)
+    {
+        return await _context.Applications
+            .AsNoTracking()
+            .Include(a => a.Candidate)
+                .ThenInclude(c => c.Skills)
+                    .ThenInclude(cs => cs.Skill)
+            .Include(a => a.Cv)
+            .Where(a => a.JobId == jobId && !a.IsDeleted)
+            .ToListAsync(cancellationToken);
+    }
+
+    private static bool TryAccumulateValidatedBatch(
+        AiCandidateItemDto[] batch,
+        ServiceResult<AiCandidateRankResponse> aiResult,
+        Dictionary<Guid, JobRankingScoreUpdate> scoreUpdates,
+        ref string? expectedAlgorithmVersion,
+        ref string? expectedContractVersion,
+        out string failureReason)
+    {
+        if (!aiResult.IsSuccess || aiResult.Data is null)
+        {
+            failureReason = aiResult.ErrorMessage ?? "AI ranking call returned failure or empty payload.";
+            return false;
+        }
+
+        var batchAlgorithm = aiResult.Data.Meta?.AlgorithmVersion?.Trim();
+        var batchContract = aiResult.Data.Meta?.ContractVersion?.Trim();
+        if (string.IsNullOrWhiteSpace(batchAlgorithm) || string.IsNullOrWhiteSpace(batchContract))
+        {
+            failureReason = "Missing algorithm_version or contract_version in AI ranking metadata.";
+            return false;
+        }
+
+        if (expectedAlgorithmVersion is null)
+        {
+            expectedAlgorithmVersion = batchAlgorithm;
+        }
+        else if (!string.Equals(expectedAlgorithmVersion, batchAlgorithm, StringComparison.Ordinal))
+        {
+            failureReason = $"Algorithm version mismatch across batches: expected '{expectedAlgorithmVersion}', got '{batchAlgorithm}'.";
+            return false;
+        }
+
+        if (expectedContractVersion is null)
+        {
+            expectedContractVersion = batchContract;
+        }
+        else if (!string.Equals(expectedContractVersion, batchContract, StringComparison.Ordinal))
+        {
+            failureReason = $"Contract version mismatch across batches: expected '{expectedContractVersion}', got '{batchContract}'.";
+            return false;
+        }
+
+        var ranked = aiResult.Data.RankedCandidates;
+        if (ranked is null || ranked.Count != batch.Length)
+        {
+            failureReason = $"Batch count mismatch: expected {batch.Length} results, got {ranked?.Count ?? 0}.";
+            return false;
+        }
+
+        var expectedIds = batch.Select(c => c.CandidateId).ToHashSet(StringComparer.Ordinal);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var rankedItem in ranked)
+        {
+            if (string.IsNullOrWhiteSpace(rankedItem.CandidateId) || !seenIds.Add(rankedItem.CandidateId))
+            {
+                failureReason = $"Duplicate or empty candidate_id '{rankedItem.CandidateId}' in batch response.";
+                return false;
+            }
+
+            if (!expectedIds.Contains(rankedItem.CandidateId))
+            {
+                failureReason = $"Unexpected candidate_id '{rankedItem.CandidateId}' returned for batch.";
+                return false;
+            }
+
+            if (!Guid.TryParse(rankedItem.CandidateId, out var appId) || scoreUpdates.ContainsKey(appId))
+            {
+                failureReason = $"Invalid or already accumulated candidate_id '{rankedItem.CandidateId}'.";
+                return false;
+            }
+
+            if (rankedItem.MatchResult is null || rankedItem.MatchResult.MatchScore is < 0 or > 100)
+            {
+                failureReason = $"Invalid match_score for candidate '{rankedItem.CandidateId}'.";
+                return false;
+            }
+
+            var evidenceItems = MapRequirementEvidence(rankedItem.MatchResult.RequirementEvidence);
+            scoreUpdates[appId] = new JobRankingScoreUpdate(
+                MatchScore: rankedItem.MatchResult.MatchScore,
+                MatchExplanation: rankedItem.MatchResult.MatchExplanation,
+                MatchedSkillsJson: JsonSerializer.Serialize(rankedItem.MatchResult.MatchedSkills ?? []),
+                MissingSkillsJson: JsonSerializer.Serialize(rankedItem.MatchResult.MissingSkills ?? []),
+                AlgorithmVersion: batchAlgorithm,
+                MatchStatus: rankedItem.MatchResult.Status,
+                RequirementEvidenceJson: evidenceItems is { Count: > 0 } ? JsonSerializer.Serialize(evidenceItems) : null);
+        }
+
+        if (seenIds.Count != expectedIds.Count)
+        {
+            failureReason = $"Returned candidate ID set size ({seenIds.Count}) does not match batch size ({expectedIds.Count}).";
+            return false;
+        }
+
+        failureReason = string.Empty;
+        return true;
+    }
+
     public async Task<ServiceResult<JobCandidateRankingResponse>> GetJobCandidateRankingAsync(
         Guid userId, Guid jobId, bool refreshWithAi = false, CancellationToken cancellationToken = default)
     {
         var employer = await _context.Employers
+            .AsNoTracking()
             .FirstOrDefaultAsync(e => e.UserId == userId, cancellationToken);
 
         if (employer is null)
             return ServiceResult.NotFound<JobCandidateRankingResponse>("Employer profile not found.");
 
         var job = await _context.Jobs
+            .AsNoTracking()
             .Include(j => j.JobSkills)
                 .ThenInclude(js => js.Skill)
             .Include(j => j.Location)
@@ -1241,14 +1371,7 @@ public class ApplicationService : IApplicationService
         if (job.CompanyId != employer.CompanyId)
             return ServiceResult.Forbidden<JobCandidateRankingResponse>("Access denied. You do not own this job.");
 
-        // Fetch applications for this job with candidate and CV
-        var applications = await _context.Applications
-            .Include(a => a.Candidate)
-                .ThenInclude(c => c.Skills)
-                    .ThenInclude(cs => cs.Skill)
-            .Include(a => a.Cv)
-            .Where(a => a.JobId == jobId && !a.IsDeleted)
-            .ToListAsync(cancellationToken);
+        var applications = await LoadApplicationsForRankingAsync(jobId, cancellationToken);
 
         if (applications.Count == 0)
         {
@@ -1261,11 +1384,12 @@ public class ApplicationService : IApplicationService
             ));
         }
 
-        bool aiEvaluated = false;
-        var needsAiScoring = refreshWithAi || applications.Any(a => !a.MatchScore.HasValue || a.MatchScore == 0);
+        bool aiEvaluated = applications.Any(a => string.Equals(a.MatchScoreSource, "ai", StringComparison.Ordinal));
+        var needsAiScoring = refreshWithAi || applications.Any(a => !a.MatchScore.HasValue);
 
         if (needsAiScoring)
         {
+            aiEvaluated = false;
             try
             {
                 var cvIds = applications.Select(a => a.CvId).Distinct().ToList();
@@ -1275,64 +1399,106 @@ public class ApplicationService : IApplicationService
                     .ToDictionaryAsync(p => p.CvId, cancellationToken);
 
                 var structuredJob = AiMatchingMapper.ToAiStructuredJob(job);
-                var candidateItems = new List<AiCandidateItemDto>();
+                var candidateItems = new List<AiCandidateItemDto>(applications.Count);
 
                 foreach (var app in applications)
                 {
                     AiStructuredCvDto structuredCvDto;
+                    StructuredCvDataDto? structuredData = null;
+                    var isFallback = false;
                     if (parsers.TryGetValue(app.CvId, out var parser) &&
                         !string.IsNullOrWhiteSpace(parser.ParsedDataJson))
                     {
                         try
                         {
-                            var structuredData = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson);
-                            structuredCvDto = structuredData != null
-                                ? AiMatchingMapper.ToAiStructuredCv(structuredData)
-                                : BuildFallbackStructuredCv(app.Candidate);
+                            structuredData = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson);
+                            if (structuredData != null)
+                            {
+                                structuredCvDto = AiMatchingMapper.ToAiStructuredCv(structuredData);
+                            }
+                            else
+                            {
+                                structuredCvDto = BuildFallbackStructuredCv(app.Candidate);
+                                isFallback = true;
+                            }
                         }
                         catch
                         {
                             structuredCvDto = BuildFallbackStructuredCv(app.Candidate);
+                            isFallback = true;
                         }
                     }
                     else
                     {
                         structuredCvDto = BuildFallbackStructuredCv(app.Candidate);
+                        isFallback = true;
                     }
 
+                    var cvSource = AiMatchingMapper.ResolveCvSource(app.Cv, isFallback);
+                    var cvPages = isFallback ? null : AiMatchingMapper.ToAiCvPages(structuredData, cvSource);
+
+                    // Strip personal identity fields before invoking AI ranking.
+                    var minimizedCv = structuredCvDto with { FullName = null, Email = null, Phone = null };
                     candidateItems.Add(new AiCandidateItemDto(
                         CandidateId: app.Id.ToString(),
-                        Cv: structuredCvDto
+                        Cv: minimizedCv,
+                        CvSource: cvSource,
+                        CvPages: cvPages
                     ));
                 }
 
-                var rankRequest = new AiCandidateRankRequest(
-                    Job: structuredJob,
-                    Candidates: candidateItems
-                );
+                var runVersion = await _context.AllocateJobRankingRunVersionAsync(job.Id, cancellationToken);
+                var batches = candidateItems.Chunk(MaxAiRankingBatchSize).ToList();
+                var scoreUpdates = new Dictionary<Guid, JobRankingScoreUpdate>(applications.Count);
+                string? expectedAlgorithmVersion = null;
+                string? expectedContractVersion = null;
+                var allBatchesSucceeded = true;
 
-                var aiResult = await _aiMatchingClient.RankCandidatesAsync(rankRequest, cancellationToken: cancellationToken);
-                if (aiResult.IsSuccess && aiResult.Data != null && aiResult.Data.RankedCandidates.Count > 0)
+                for (int batchIndex = 0; batchIndex < batches.Count; batchIndex++)
                 {
-                    var rankMap = aiResult.Data.RankedCandidates.ToDictionary(r => r.CandidateId);
-                    foreach (var app in applications)
-                    {
-                        if (rankMap.TryGetValue(app.Id.ToString(), out var rankedItem))
-                        {
-                            app.MatchScore = rankedItem.MatchResult.MatchScore;
-                            app.MatchExplanation = rankedItem.MatchResult.MatchExplanation;
-                            app.MatchedSkillsJson = JsonSerializer.Serialize(rankedItem.MatchResult.MatchedSkills);
-                            app.MissingSkillsJson = JsonSerializer.Serialize(rankedItem.MatchResult.MissingSkills);
-                        }
-                    }
+                    var batch = batches[batchIndex];
+                    var rankRequest = new AiCandidateRankRequest(
+                        Job: structuredJob,
+                        Candidates: batch.ToList()
+                    );
 
-                    await _context.SaveChangesAsync(cancellationToken);
-                    aiEvaluated = true;
+                    var aiResult = await _aiMatchingClient.RankCandidatesAsync(rankRequest, cancellationToken: cancellationToken);
+                    if (!TryAccumulateValidatedBatch(
+                            batch,
+                            aiResult,
+                            scoreUpdates,
+                            ref expectedAlgorithmVersion,
+                            ref expectedContractVersion,
+                            out var failureReason))
+                    {
+                        _logger.LogWarning(
+                            "AI Candidate Ranking batch {BatchNumber}/{TotalBatches} failed validation for JobId={JobId}, RunVersion={RunVersion}: {Reason}",
+                            batchIndex + 1,
+                            batches.Count,
+                            jobId,
+                            runVersion,
+                            failureReason);
+                        allBatchesSucceeded = false;
+                        break;
+                    }
+                }
+
+                if (allBatchesSucceeded && scoreUpdates.Count == applications.Count)
+                {
+                    var published = await _context.TryPublishJobRankingScoresAsync(
+                        job.Id,
+                        runVersion,
+                        scoreUpdates,
+                        DateTime.UtcNow,
+                        cancellationToken);
+
+                    applications = await LoadApplicationsForRankingAsync(jobId, cancellationToken);
+                    aiEvaluated = published || applications.Any(a => string.Equals(a.MatchScoreSource, "ai", StringComparison.Ordinal));
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "AI Candidate Ranking invocation failed for JobId={JobId}, falling back to rule-based scores", jobId);
+                _logger.LogWarning(ex, "AI Candidate Ranking invocation failed for JobId={JobId}, preserving existing scores", jobId);
             }
         }
 
@@ -1350,7 +1516,8 @@ public class ApplicationService : IApplicationService
         }
 
         var sortedApplications = applications
-            .OrderByDescending(a => a.MatchScore.GetValueOrDefault(0))
+            .OrderBy(a => string.Equals(a.MatchStatus, "insufficient_job_data", StringComparison.Ordinal) ? 1 : 0)
+            .ThenByDescending(a => a.MatchScore.GetValueOrDefault(0))
             .ThenByDescending(a => a.AppliedAt)
             .ToList();
 
@@ -1379,7 +1546,9 @@ public class ApplicationService : IApplicationService
                 MatchExplanation: app.MatchExplanation,
                 MatchedSkills: matchedSkills,
                 MissingSkills: missingSkills,
-                AppliedAt: app.AppliedAt
+                AppliedAt: app.AppliedAt,
+                MatchStatus: app.MatchStatus,
+                RequirementEvidence: DeserializeRequirementEvidence(app.RequirementEvidenceJson)
             ));
         }
 
@@ -1581,6 +1750,42 @@ public class ApplicationService : IApplicationService
         catch
         {
             return [];
+        }
+    }
+
+    private static List<RequirementEvidenceItemDto>? MapRequirementEvidence(IReadOnlyList<AiRequirementEvidenceDto>? items)
+    {
+        if (items is null || items.Count == 0)
+            return null;
+
+        return items
+            .Select(x => new RequirementEvidenceItemDto(
+                Requirement: x.Requirement,
+                Priority: x.Priority,
+                Status: x.Status,
+                Snippet: x.Snippet,
+                Location: x.Location,
+                Page: x.Page,
+                SourceSection: x.SourceSection,
+                CvSource: x.CvSource,
+                VerifiedFromPdf: x.VerifiedFromPdf,
+                InSkillScore: x.InSkillScore,
+                Note: x.Note))
+            .ToList();
+    }
+
+    private static List<RequirementEvidenceItemDto>? DeserializeRequirementEvidence(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<RequirementEvidenceItemDto>>(json);
+            return items is { Count: > 0 } ? items : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 }

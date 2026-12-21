@@ -3,6 +3,8 @@
  * @description Candidate Domain Types & Backend API DTOs.
  */
 
+import type { RequirementEvidenceItem } from "~/features/matching/evidenceUtils";
+
 export interface ApiPaged<T> {
   items: T[];
   totalCount: number;
@@ -297,6 +299,9 @@ export interface JobMatchPreviewResponse {
   isAiPreview?: boolean | null;
   matchSource?: string | null;
   explanationDetails?: MatchExplanationDetails | null;
+  matchStatus?: string | null;
+  matchWarning?: string | null;
+  requirementEvidence?: RequirementEvidenceItem[] | null;
 }
 
 

@@ -84,7 +84,7 @@ export function ConversationSidebar({
 
   return (
     <div className="flex h-full flex-col bg-surface">
-      <div className="border-b border-border-subtle p-4 space-y-3">
+      <div className="border-b border-border-subtle p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <IconHistory size={18} className="shrink-0 text-gold" />

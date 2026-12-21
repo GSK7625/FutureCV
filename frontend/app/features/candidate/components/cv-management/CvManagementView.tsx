@@ -56,8 +56,7 @@ function EmptySearchResults({ onReset }: { onReset: () => void }) {
 
 function EmptyStateNoCV({ onUploadClick }: { onUploadClick: () => void }) {
   return (
-    <div className="rounded-[2rem] p-1 bg-gradient-to-br from-gold/20 via-navy/5 to-surface-low border border-navy/10 shadow-sm">
-      <div className="rounded-[calc(2rem-0.25rem)] bg-white p-6 sm:p-10 space-y-8 text-center">
+    <div className="rounded-2xl border border-border-subtle bg-surface p-6 sm:p-8 space-y-7 text-center shadow-xs">
         <div className="max-w-md mx-auto space-y-2.5">
           <div className="w-16 h-16 rounded-2xl bg-navy/8 flex items-center justify-center mx-auto text-navy">
             <IconFolderOpen size={32} />
@@ -80,7 +79,7 @@ function EmptyStateNoCV({ onUploadClick }: { onUploadClick: () => void }) {
               </div>
               <h3 className="text-sm font-bold text-navy">Tải lên file PDF có sẵn</h3>
               <p className="text-xs text-ink-muted leading-relaxed">
-                Tải lên bản CV cá nhân dạng PDF (dung lượng tối đa 5MB). Hệ thống sẽ tự động phân tích điểm chất lượng hồ sơ.
+                Tải lên bản CV cá nhân dạng PDF (dung lượng tối đa 5MB). Hệ thống sẽ tự động phân tích độ đầy đủ cấu trúc CV.
               </p>
             </div>
             <button
@@ -129,7 +128,6 @@ function EmptyStateNoCV({ onUploadClick }: { onUploadClick: () => void }) {
             Bảo mật thông tin cá nhân
           </span>
         </div>
-      </div>
     </div>
   );
 }
@@ -177,7 +175,7 @@ export function CvManagementView() {
   }
 
   return (
-    <div className="w-full space-y-8">
+    <div className="w-full space-y-6 pb-12">
       {/* ── Page Header ──────────────────────────────────────────── */}
       <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-5 border-b border-navy/10 pb-6">
         <div className="space-y-1.5">
@@ -231,9 +229,9 @@ export function CvManagementView() {
       <CvMetricsDeck cvs={cvs} primaryCv={primaryCv} />
 
       {/* ── Main Split Layout (8 / 4 Grid) ────────────────────────── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:h-[750px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* ── Left Column: CV List & Management (8 cols) ──────────── */}
-        <div className="lg:col-span-8 flex flex-col space-y-6 min-h-0 h-full">
+        <div className="lg:col-span-8 space-y-5 min-w-0">
           {/* Smart Upload Zone Drawer */}
           {showUpload && (
             <section className="rounded-2xl border border-gold/30 bg-gold/5 p-5 space-y-4 shadow-xs">
@@ -259,56 +257,58 @@ export function CvManagementView() {
             </section>
           )}
 
-          {/* Filter & Search Toolbar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-2 rounded-2xl border border-border-subtle bg-surface shadow-xs">
-            {/* Search Input */}
-            <div className="relative flex-1 min-w-[200px]">
-              <IconSearch
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
-              />
-              <input
-                type="text"
-                placeholder="Tìm kiếm theo tên CV..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-surface-low border border-transparent text-xs font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-navy/20 focus:bg-surface transition-all"
-              />
-              {searchQuery && (
+          {/* Filter & Search Toolbar (only when user has CVs) */}
+          {cvs.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-2 rounded-2xl border border-border-subtle bg-surface shadow-xs">
+              {/* Search Input */}
+              <div className="relative flex-1 min-w-[200px]">
+                <IconSearch
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
+                />
+                <input
+                  type="text"
+                  placeholder="Tìm kiếm theo tên CV..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-surface-low border border-transparent text-xs font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-navy/20 focus:bg-surface transition-all"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-navy"
+                  >
+                    <IconX size={14} />
+                  </button>
+                )}
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-navy"
+                  onClick={() => setActiveTab("all")}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${activeTab === "all"
+                      ? "bg-navy text-white shadow-xs"
+                      : "text-ink-variant hover:bg-surface-low"
+                    }`}
                 >
-                  <IconX size={14} />
+                  Tất cả ({cvs.length})
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("primary")}
+                  className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${activeTab === "primary"
+                      ? "bg-navy text-white shadow-xs"
+                      : "text-ink-variant hover:bg-surface-low"
+                    }`}
+                >
+                  CV chính
+                </button>
+              </div>
             </div>
-
-            {/* Filter Tabs */}
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab("all")}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${activeTab === "all"
-                    ? "bg-navy text-white shadow-xs"
-                    : "text-ink-variant hover:bg-surface-low"
-                  }`}
-              >
-                Tất cả ({cvs.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("primary")}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${activeTab === "primary"
-                    ? "bg-navy text-white shadow-xs"
-                    : "text-ink-variant hover:bg-surface-low"
-                  }`}
-              >
-                CV chính
-              </button>
-            </div>
-          </div>
+          )}
 
           {/* CV Items List (Lifted delete state) */}
           {isError ? (
@@ -325,7 +325,7 @@ export function CvManagementView() {
               </button>
             </div>
           ) : cvs.length === 0 ? (
-            <EmptyStateNoCV onUploadClick={() => setShowUpload(true)} />
+            !showUpload ? <EmptyStateNoCV onUploadClick={() => setShowUpload(true)} /> : null
           ) : filteredCvs.length === 0 ? (
             <EmptySearchResults
               onReset={() => {
@@ -334,7 +334,7 @@ export function CvManagementView() {
               }}
             />
           ) : (
-            <div className="space-y-4 overflow-y-auto pr-1.5 pb-2 flex-1 min-h-0 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-navy/20 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-navy/30">
+            <div className="space-y-4">
               {filteredCvs.map((cv) => (
                 <CvCard
                   key={cv.id}

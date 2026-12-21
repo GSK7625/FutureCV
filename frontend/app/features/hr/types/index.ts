@@ -1,3 +1,5 @@
+import type { RequirementEvidenceItem } from "~/features/matching/evidenceUtils";
+
 export type ApprovalStatus = "Pending" | "Approved" | "Rejected";
 export type ApplicationStatus = "Applied" | "Screening" | "Interview" | "Offer" | "Hired" | "Rejected" | "Withdrawn";
 export type UpdatableApplicationStatus = Exclude<ApplicationStatus, "Withdrawn">;
@@ -113,6 +115,15 @@ export interface JobSummary {
   requiredSkills: string[];
 }
 
+export type EducationRequirementState = "unspecified" | "not_required" | "required";
+export type EducationRequirementLevel =
+  | "high_school"
+  | "associate"
+  | "undergraduate_in_progress"
+  | "bachelor"
+  | "master"
+  | "phd";
+
 export interface JobDetail extends Omit<JobSummary, "companyName" | "companyLogoUrl" | "requiredSkills"> {
   company: JobCompany;
   postedById: string;
@@ -125,6 +136,8 @@ export interface JobDetail extends Omit<JobSummary, "companyName" | "companyLogo
   locationId: string | null;
   updatedAt: string | null;
   skills: JobSkill[];
+  educationRequirementState?: EducationRequirementState | null;
+  educationRequirement?: EducationRequirementLevel | string | null;
 }
 
 export interface EmployerJobFilters {
@@ -152,6 +165,8 @@ export interface JobRequest {
   deadline: string | null;
   positionsCount: number;
   skills: JobSkillInput[];
+  educationRequirementState?: EducationRequirementState | null;
+  educationRequirement?: string | null;
 }
 
 export interface JobFormValues {
@@ -171,6 +186,8 @@ export interface JobFormValues {
   deadline: string;
   positionsCount: string;
   skills: JobSkillInput[];
+  educationRequirementState: EducationRequirementState;
+  educationRequirement: EducationRequirementLevel | "";
 }
 
 export interface HrMasterData {
@@ -205,6 +222,7 @@ export interface RecruiterApplicationSummary {
   evaluationLabel: string | null;
   matchScore: number | null;
   appliedAt: string;
+  matchStatus?: string | null;
 }
 
 export interface ApplicationTimelineItem {
@@ -224,6 +242,7 @@ export interface RecruiterApplicationDetail extends RecruiterApplicationSummary 
   matchedSkills: string[];
   missingSkills: string[];
   timeline: ApplicationTimelineItem[];
+  requirementEvidence?: RequirementEvidenceItem[] | null;
 }
 
 export interface UpdateApplicationStatusRequest {
@@ -244,6 +263,7 @@ export interface PipelineCandidate {
   daysInStage?: number;
   stageAlert?: "Normal" | "Warning" | "Critical";
   lastStatusChangedAt?: string | null;
+  matchStatus?: string | null;
 }
 
 export interface PipelineStage {
@@ -278,6 +298,8 @@ export interface RankedCandidate {
   matchedSkills: string[];
   missingSkills: string[];
   appliedAt: string;
+  matchStatus?: string | null;
+  requirementEvidence?: RequirementEvidenceItem[] | null;
 }
 
 export interface JobCandidateRankingResponse {

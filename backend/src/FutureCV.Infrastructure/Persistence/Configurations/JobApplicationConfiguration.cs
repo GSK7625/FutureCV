@@ -25,6 +25,15 @@ public class JobApplicationConfiguration : IEntityTypeConfiguration<JobApplicati
         builder.Property(a => a.EvaluationLabel)
             .HasMaxLength(100);
 
+        builder.Property(a => a.MatchScoreSource)
+            .HasMaxLength(32);
+
+        builder.Property(a => a.MatchAlgorithmVersion)
+            .HasMaxLength(64);
+
+        builder.Property(a => a.MatchStatus)
+            .HasMaxLength(64);
+
         builder.Property(a => a.IsDeleted)
             .HasDefaultValue(false);
 

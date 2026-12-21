@@ -22,6 +22,7 @@ class ProjectRelevanceResult:
     total_project_count: int = 0
     relevance_explanation: str = ""
     project_score: float = 0.0
+    is_active: bool = True
 
 
 def evaluate_project_relevance(
@@ -32,12 +33,12 @@ def evaluate_project_relevance(
     """
     Evaluate candidate projects against job skills using canonical alias normalization.
 
-    NOTE: Informational only in matching-v0. Not factored into overall Match Score.
+    NOTE: Informational only in the baseline scoring formula. Not factored into baseline Match Score.
     """
     total_projects = len(projects)
     target_skills = [s.strip() for s in (required_skills + (preferred_skills or [])) if s.strip()]
 
-    # Case 1: Job does not specify target skills to evaluate against (N/A -> 100.0, no penalty)
+    # Case 1: Job does not specify target skills to evaluate against (inactive criterion -> 100.0, no penalty)
     if not target_skills:
         return ProjectRelevanceResult(
             matched_technologies=[],
@@ -47,6 +48,7 @@ def evaluate_project_relevance(
                 "Vị trí tuyển dụng không có yêu cầu kỹ năng cụ thể để đánh giá độ liên quan của dự án."
             ),
             project_score=100.0,
+            is_active=False,
         )
 
     # Case 2: Candidate has no projects listed

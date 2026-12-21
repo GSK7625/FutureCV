@@ -1,5 +1,6 @@
 using FluentValidation;
 using FutureCV.Application.Features.Job.DTOs;
+using FutureCV.Domain.Constants;
 
 namespace FutureCV.Application.Features.Job.Validators;
 
@@ -39,5 +40,15 @@ public class CreateJobValidator : AbstractValidator<CreateJobRequest>
             .Must(deadline => !deadline.HasValue || deadline.Value > DateTime.UtcNow)
             .WithMessage("Deadline must be in the future.")
             .When(x => x.Deadline.HasValue);
+
+        RuleFor(x => x.EducationRequirementState)
+            .Must(state => string.IsNullOrWhiteSpace(state) || JobEducationRequirements.ValidStates.Contains(state.Trim()))
+            .WithMessage("Education requirement state must be unspecified, not_required, or required.");
+
+        RuleFor(x => x.EducationRequirement)
+            .Must(level => !string.IsNullOrWhiteSpace(level) && JobEducationRequirements.ValidLevels.Contains(level.Trim()))
+            .WithMessage("Please select a valid education level when education is required.")
+            .When(x => string.Equals(x.EducationRequirementState?.Trim(), JobEducationRequirements.StateRequired, StringComparison.OrdinalIgnoreCase)
+                || (string.IsNullOrWhiteSpace(x.EducationRequirementState) && !string.IsNullOrWhiteSpace(x.EducationRequirement)));
     }
 }

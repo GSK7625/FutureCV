@@ -427,4 +427,108 @@ public class AiMatchingHttpClient : IAiMatchingClient
                 ServiceErrorType.Infrastructure);
         }
     }
+
+    public async Task<ServiceResult<AiMatchingConfigDto>> GetMatchingConfigAsync(
+        string? correlationId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveCorrelationId = !string.IsNullOrWhiteSpace(correlationId)
+            ? correlationId
+            : Guid.NewGuid().ToString("N");
+
+        try
+        {
+            const string requestUri = "api/v1/matching/config";
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Get, requestUri);
+
+            var apiKey = !string.IsNullOrWhiteSpace(_options.ApiKey)
+                ? _options.ApiKey
+                : _configuration["AiService:ApiKey"];
+
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                httpRequest.Headers.Add(InternalApiKeyHeader, apiKey);
+            }
+
+            httpRequest.Headers.Add(CorrelationIdHeader, effectiveCorrelationId);
+
+            using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "AI Matching config endpoint returned HTTP {StatusCode} [CorrelationId: {CorrelationId}]",
+                    (int)response.StatusCode,
+                    effectiveCorrelationId);
+                return ServiceResult.Failure<AiMatchingConfigDto>(
+                    $"AI service returned error status ({response.StatusCode}).",
+                    ServiceErrorType.Infrastructure);
+            }
+
+            if (string.IsNullOrWhiteSpace(responseBody))
+            {
+                return ServiceResult.Failure<AiMatchingConfigDto>(
+                    "AI matching config response was empty.",
+                    ServiceErrorType.Infrastructure);
+            }
+
+            AiMatchingConfigDto? config;
+            try
+            {
+                config = JsonSerializer.Deserialize<AiMatchingConfigDto>(responseBody, _jsonOptions);
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "AI Matching config returned malformed JSON [CorrelationId: {CorrelationId}]",
+                    effectiveCorrelationId);
+                return ServiceResult.Failure<AiMatchingConfigDto>(
+                    "Failed to parse AI matching config response.",
+                    ServiceErrorType.Infrastructure);
+            }
+
+            if (config is null ||
+                string.IsNullOrWhiteSpace(config.AlgorithmVersion) ||
+                string.IsNullOrWhiteSpace(config.ScoringConfigVersion))
+            {
+                return ServiceResult.Failure<AiMatchingConfigDto>(
+                    "AI matching config response missing required metadata.",
+                    ServiceErrorType.Infrastructure);
+            }
+
+            return ServiceResult.Success(config);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return ServiceResult.Failure<AiMatchingConfigDto>(
+                "AI matching config request timed out.",
+                ServiceErrorType.Infrastructure);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Unable to connect to AI matching config endpoint [CorrelationId: {CorrelationId}]",
+                effectiveCorrelationId);
+            return ServiceResult.Failure<AiMatchingConfigDto>(
+                "Unable to connect to AI matching service.",
+                ServiceErrorType.Infrastructure);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Unexpected error querying AI matching config [CorrelationId: {CorrelationId}]",
+                effectiveCorrelationId);
+            return ServiceResult.Failure<AiMatchingConfigDto>(
+                "An unexpected error occurred while reading AI matching config.",
+                ServiceErrorType.Infrastructure);
+        }
+    }
 }

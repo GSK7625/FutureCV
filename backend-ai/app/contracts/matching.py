@@ -11,6 +11,40 @@ from app.contracts.job import StructuredJob
 MATCH_RESULT_CONTRACT_VERSION: str = "match-result-v1"
 
 ShortText = Annotated[str, Field(min_length=1, max_length=500)]
+CvSourceType = Literal["uploaded_cv", "web_cv", "profile_fallback", "unknown"]
+RequirementPriority = Literal["required", "preferred"]
+EvidenceStatus = Literal["evidenced", "mentioned_only", "missing"]
+EvidenceSourceSection = Literal[
+    "work_experience",
+    "projects",
+    "skills",
+    "technologies",
+    "career_summary",
+    "certificates",
+]
+
+
+class CvPageReference(BaseModel):
+    """Optional per-page PDF text used solely for verbatim page verification."""
+
+    page_number: int = Field(ge=1, le=200)
+    text: str = Field(default="", max_length=20000)
+
+
+class RequirementEvidenceItem(BaseModel):
+    """Evidence mapping for a single JD skill requirement against candidate CV."""
+
+    requirement: str = Field(max_length=200)
+    priority: RequirementPriority
+    status: EvidenceStatus
+    snippet: str | None = Field(default=None, max_length=500)
+    location: str | None = Field(default=None, max_length=300)
+    page: int | None = Field(default=None, ge=1)
+    source_section: EvidenceSourceSection | None = None
+    cv_source: CvSourceType = Field(default="unknown")
+    verified_from_pdf: bool = Field(default=False)
+    in_skill_score: bool = Field(default=False)
+    note: str | None = Field(default=None, max_length=400)
 
 
 class MatchStrength(BaseModel):
@@ -51,6 +85,30 @@ class MatchRequest(BaseModel):
 
     cv: StructuredCv = Field(description="Structured CV of the candidate")
     job: StructuredJob = Field(description="Structured Job Posting")
+    generate_explanation: bool = Field(
+        default=True,
+        description="Whether to invoke LLM to generate a detailed natural language match explanation",
+    )
+    cv_source: CvSourceType = Field(
+        default="unknown",
+        description="Origin of CV data (uploaded_cv, web_cv, profile_fallback, or unknown)",
+    )
+    cv_pages: list[CvPageReference] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Per-page extracted PDF texts for verbatim page-number verification",
+    )
+
+
+class MatchingConfigResponse(BaseModel):
+    """Active matching engine configuration fingerprint for downstream cache keys."""
+
+    algorithm_version: str = Field(description="Effective scoring algorithm identifier producing match_score")
+    algorithm_variant: str = Field(description="Configured matching algorithm identifier")
+    semantic_mode: Literal["disabled", "advisory", "integrated"] = Field(
+        description="Configured semantic matching mode"
+    )
+    scoring_config_version: str = Field(description="Deterministic fingerprint of active scoring configuration")
 
 
 class MatchResult(BaseModel):
@@ -107,6 +165,11 @@ class MatchResult(BaseModel):
         max_length=1000,
         description="Warning message when job requirements are insufficient for confident matching",
     )
+    requirement_evidence: list[RequirementEvidenceItem] = Field(
+        default_factory=list,
+        max_length=200,
+        description="Per-requirement JD-to-CV evidence mapping for required and preferred skills",
+    )
     meta: ResponseMeta = Field(
         default_factory=lambda: ResponseMeta(contract_version=MATCH_RESULT_CONTRACT_VERSION),
         description="Execution metadata",
@@ -150,6 +213,15 @@ class CandidateItem(BaseModel):
         description="Unique candidate or application identifier (1 to 256 characters)",
     )
     cv: StructuredCv = Field(description="Candidate's structured CV")
+    cv_source: CvSourceType = Field(
+        default="unknown",
+        description="Origin of CV data (uploaded_cv, web_cv, profile_fallback, or unknown)",
+    )
+    cv_pages: list[CvPageReference] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Per-page extracted PDF texts for verbatim page-number verification",
+    )
 
     @field_validator("candidate_id")
     @classmethod

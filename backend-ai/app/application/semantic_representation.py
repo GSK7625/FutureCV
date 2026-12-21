@@ -12,6 +12,7 @@ PRIVACY & PII HANDLING POLICY:
 from app.application.text_sanitization import sanitize_semantic_text
 from app.contracts.cv import StructuredCv
 from app.contracts.job import StructuredJob
+from app.domain.matching.education_match import format_education_requirement_label
 
 __all__ = [
     "build_cv_semantic_text",
@@ -143,9 +144,10 @@ def build_job_semantic_text(job: StructuredJob) -> str:
     if job.minimum_experience_years is not None and job.minimum_experience_years > 0:
         parts.append(f"Yêu cầu kinh nghiệm tối thiểu: {job.minimum_experience_years:.1f} năm")
 
-    clean_edu = sanitize_semantic_text(job.education_requirement)
-    if clean_edu:
-        parts.append(f"Yêu cầu học vấn: {clean_edu}")
+    if job.education_requirement_state not in ("not_required", "unspecified"):
+        clean_edu = sanitize_semantic_text(job.education_requirement)
+        if clean_edu:
+            parts.append(f"Yêu cầu học vấn: {format_education_requirement_label(clean_edu)}")
 
     clean_emp = sanitize_semantic_text(job.employment_type)
     if clean_emp:

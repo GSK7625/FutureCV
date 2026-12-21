@@ -1,9 +1,6 @@
 /**
  * @file ApplyFormView.tsx
  * @description View quản lý toàn bộ luồng nộp hồ sơ ứng tuyển vị trí việc làm (FC-81a, P3-UC01).
- * @architecture
- * - Quản lý toàn bộ state, queries, submit mutation và kiểm tra lỗi 409 (err instanceof ApiError && err.status === 409).
- * - Kết hợp các section component con: CandidateInfoSection, CvPickerSection, MatchPreviewSection, CoverLetterSection, ApplySuccess, AlreadyAppliedModal.
  */
 
 import { useState, useEffect, useRef, type FormEvent, type ChangeEvent } from "react";
@@ -63,6 +60,7 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
   const [analyzedCvId, setAnalyzedCvId] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [scanRunId, setScanRunId] = useState(0);
 
   // Tự động chọn CV chính hoặc CV đầu tiên khi load danh sách
   useEffect(() => {
@@ -72,15 +70,16 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
     }
   }, [cvs, selectedCvId]);
 
-  // On-demand AI Match Preview Query (Option A)
+  // On-demand AI Match Preview Query scoped by analyzedCvId
   const {
     data: matchPreview,
     isLoading: isMatchQueryLoading,
+    isFetching: isMatchFetching,
     refetch: refetchMatch,
   } = usePreviewJobMatch(
     jobId,
-    selectedCvId || undefined,
-    hasAnalyzed,
+    analyzedCvId || undefined,
+    hasAnalyzed && Boolean(analyzedCvId),
   );
 
   // Kích hoạt phân tích độ phù hợp với hiệu ứng quét thời gian thực
@@ -91,19 +90,23 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
       return;
     }
 
-    setIsAnalyzing(true);
+    const isSameCv = analyzedCvId === cvToAnalyze;
     setHasAnalyzed(true);
     setAnalyzedCvId(cvToAnalyze);
+    setScanRunId((n) => n + 1);
 
-    try {
-      await Promise.all([
-        refetchMatch(),
-        new Promise((resolve) => setTimeout(resolve, 500)),
-      ]);
-    } catch {
-      // Error được phản hồi trong query/preview
-    } finally {
-      setIsAnalyzing(false);
+    if (isSameCv) {
+      setIsAnalyzing(true);
+      try {
+        await Promise.all([
+          refetchMatch(),
+          new Promise((resolve) => setTimeout(resolve, 600)),
+        ]);
+      } catch {
+        // Error được phản hồi trong query/preview
+      } finally {
+        setIsAnalyzing(false);
+      }
     }
   };
 
@@ -112,13 +115,15 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
     if (id === selectedCvId) return;
     setSelectedCvId(id);
     if (hasAnalyzed) {
-      handleAnalyze(id);
+      void handleAnalyze(id);
     }
   };
 
   const selectedCv = cvs.find((c) => c.id === selectedCvId);
-  const isCvChangedAfterAnalysis =
-    hasAnalyzed && analyzedCvId !== null && analyzedCvId !== selectedCvId;
+  const isMatchBusy = isAnalyzing || isMatchQueryLoading || isMatchFetching;
+  const isCvChangedAfterAnalysis = Boolean(
+    hasAnalyzed && matchPreview && matchPreview.cvId !== selectedCvId && !isMatchBusy,
+  );
 
   // Xử lý upload file CV trực tiếp ngay tại trang apply
   const handleInlineFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -139,7 +144,7 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
       });
       setSelectedCvId(newCv.id);
       if (hasAnalyzed) {
-        handleAnalyze(newCv.id);
+        void handleAnalyze(newCv.id);
       }
     } catch {
       // Error đã được handle trong hook toast
@@ -152,7 +157,6 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedCvId) {
-
       showToast("Vui lòng chọn hoặc tải lên một bản CV để ứng tuyển.", "error");
       return;
     }
@@ -180,16 +184,15 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
   // State: Loading Job Data
   if (isJobLoading) {
     return (
-      <div className="mx-auto max-w-4xl py-12 px-4 sm:px-6">
-        <div className="space-y-6">
-          <Skeleton className="h-6 w-48 rounded-full" />
-          <Skeleton className="h-12 w-3/4 rounded-2xl" />
-          <div className="p-1.5 rounded-[2rem] bg-navy/5 border border-navy/10">
-            <div className="p-8 bg-white rounded-[calc(2rem-0.375rem)] space-y-4">
-              <Skeleton className="h-8 w-1/2 rounded-lg" />
-              <Skeleton className="h-20 w-full rounded-xl" />
-            </div>
-          </div>
+      <div className="mx-auto max-w-4xl py-10 px-4 sm:px-6 space-y-5">
+        <Skeleton className="h-5 w-48 rounded-full" />
+        <div className="rounded-2xl border border-border-subtle bg-white p-6 space-y-4 shadow-xs">
+          <Skeleton className="h-8 w-2/3 rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-xl" />
+        </div>
+        <div className="rounded-2xl border border-border-subtle bg-white p-6 space-y-4 shadow-xs">
+          <Skeleton className="h-6 w-1/3 rounded-lg" />
+          <Skeleton className="h-24 w-full rounded-xl" />
         </div>
       </div>
     );
@@ -199,22 +202,20 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
   if (isJobError || !job) {
     return (
       <div className="mx-auto max-w-xl py-20 px-4 text-center">
-        <div className="p-1.5 rounded-[2rem] bg-navy/5 border border-navy/10 shadow-sm">
-          <div className="p-10 bg-white rounded-[calc(2rem-0.375rem)] flex flex-col items-center">
-            <div className="w-14 h-14 rounded-full bg-rose-50 flex items-center justify-center text-rose-500 mb-4">
-              <IconAlertCircle size={32} stroke={1.5} />
-            </div>
-            <h2 className="text-xl font-bold text-navy">Không tìm thấy thông tin việc làm</h2>
-            <p className="mt-2 text-ink-variant text-sm">
-              Tin tuyển dụng này có thể đã hết hạn hoặc không tồn tại.
-            </p>
-            <Link
-              to="/jobs"
-              className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-full bg-navy text-white text-sm font-medium hover:bg-navy-secondary transition-all"
-            >
-              <IconArrowLeft size={16} /> Quay lại danh sách việc làm
-            </Link>
+        <div className="rounded-2xl border border-border-subtle bg-white p-10 shadow-xs flex flex-col items-center">
+          <div className="w-14 h-14 rounded-full bg-rose-50 flex items-center justify-center text-rose-500 mb-4">
+            <IconAlertCircle size={32} stroke={1.5} />
           </div>
+          <h2 className="text-xl font-bold text-navy">Không tìm thấy thông tin việc làm</h2>
+          <p className="mt-2 text-ink-variant text-sm">
+            Tin tuyển dụng này có thể đã hết hạn hoặc không tồn tại.
+          </p>
+          <Link
+            to="/jobs"
+            className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-full bg-navy text-white text-sm font-medium hover:bg-navy-secondary transition-all"
+          >
+            <IconArrowLeft size={16} /> Quay lại danh sách việc làm
+          </Link>
         </div>
       </div>
     );
@@ -227,73 +228,72 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
 
   return (
     <div className="min-h-[100dvh] pb-24 pt-4 sm:pt-6">
-      <div className="mx-auto max-w-4xl px-4 sm:px-6">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 space-y-5">
         {/* Breadcrumb navigation */}
-        <nav className="mb-6 flex items-center gap-2 text-xs font-medium text-ink-variant" aria-label="Breadcrumb">
+        <nav className="flex items-center gap-2 text-xs font-medium text-ink-variant" aria-label="Breadcrumb">
           <Link to="/jobs" className="hover:text-navy transition-colors">
             Việc làm
           </Link>
           <span className="text-ink-muted">/</span>
-          <Link to={`/jobs/${jobId}`} className="hover:text-navy line-clamp-1 max-w-[200px] transition-colors">
+          <Link to={`/jobs/${jobId}`} className="hover:text-navy line-clamp-1 max-w-[220px] transition-colors">
             {job.title}
           </Link>
           <span className="text-ink-muted">/</span>
           <span className="text-navy font-semibold">Ứng tuyển trực tuyến</span>
         </nav>
 
-        {/* Header summary card with double-bezel */}
-        <div className="p-1.5 rounded-[2rem] bg-navy/5 border border-navy/10 shadow-sm mb-8 transition-all">
-          <div className="p-6 sm:p-8 bg-white rounded-[calc(2rem-0.375rem)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.8)]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-navy/5 border border-navy/10 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
-                  <CompanyLogo
-                    src={job.companyLogo}
-                    alt={job.company}
-                    name={job.company}
-                    className="w-full h-full object-cover"
-                    fallbackIconSize={28}
-                  />
-                </div>
-                <div>
-                  <div className="inline-flex items-center gap-2 rounded-full px-2.5 py-0.5 bg-navy/5 text-navy text-[10px] uppercase tracking-[0.15em] font-semibold mb-1">
-                    Đang tuyển dụng
-                  </div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-navy leading-tight">
-                    {job.title}
-                  </h1>
-                  <p className="text-sm font-medium text-ink-variant mt-0.5 flex items-center gap-2">
-                    <span>{job.company}</span>
-                    <span className="text-ink-muted">•</span>
-                    <span className="inline-flex items-center gap-1 text-xs">
-                      <IconMapPin size={14} className="text-ink-muted" />
-                      {job.location}
-                    </span>
-                  </p>
-                </div>
+        {/* Header summary card */}
+        <div className="rounded-2xl border border-border-subtle bg-white p-5 sm:p-6 shadow-xs transition-all">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-navy/5 border border-navy/10 flex items-center justify-center overflow-hidden shrink-0">
+                <CompanyLogo
+                  src={job.companyLogo}
+                  alt={job.company}
+                  name={job.company}
+                  className="w-full h-full object-cover"
+                  fallbackIconSize={28}
+                />
               </div>
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 bg-navy/5 text-navy text-[10px] uppercase tracking-[0.12em] font-semibold mb-1">
+                  <IconBuilding size={12} />
+                  <span>Đang tuyển dụng</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl font-bold text-navy leading-tight">
+                  {job.title}
+                </h1>
+                <p className="text-sm font-medium text-ink-variant mt-0.5 flex flex-wrap items-center gap-2">
+                  <span>{job.company}</span>
+                  <span className="text-ink-muted">•</span>
+                  <span className="inline-flex items-center gap-1 text-xs">
+                    <IconMapPin size={14} className="text-ink-muted" />
+                    {job.location}
+                  </span>
+                </p>
+              </div>
+            </div>
 
-              {/* Salary badge */}
-              <div className="self-start sm:self-center px-4 py-2 rounded-2xl bg-amber-50/70 border border-amber-200/50 text-right">
-                <p className="text-[11px] font-medium text-amber-800 uppercase tracking-wider flex items-center gap-1">
-                  <IconCoin size={14} /> Mức lương
-                </p>
-                <p className="text-base font-bold text-navy">
-                  {job.salaryMin && job.salaryMax
-                    ? `${job.salaryMin} - ${job.salaryMax} triệu`
-                    : job.salaryMin
-                      ? `Từ ${job.salaryMin} triệu`
-                      : job.salaryMax
-                        ? `Đến ${job.salaryMax} triệu`
-                        : "Thương lượng"}
-                </p>
-              </div>
+            {/* Salary badge */}
+            <div className="self-start sm:self-center px-4 py-2 rounded-xl bg-amber-50/75 border border-amber-200/70 text-left sm:text-right shrink-0">
+              <p className="text-[11px] font-medium text-amber-800 uppercase tracking-wider inline-flex items-center gap-1">
+                <IconCoin size={14} /> Mức lương
+              </p>
+              <p className="text-base font-bold text-navy">
+                {job.salaryMin && job.salaryMax
+                  ? `${job.salaryMin} - ${job.salaryMax} triệu`
+                  : job.salaryMin
+                    ? `Từ ${job.salaryMin} triệu`
+                    : job.salaryMax
+                      ? `Đến ${job.salaryMax} triệu`
+                      : "Thương lượng"}
+              </p>
             </div>
           </div>
         </div>
 
         {/* Main Application Form */}
-        <form onSubmit={handleSubmit} noValidate className="space-y-8">
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
           {/* Section 1: Thông tin ứng viên */}
           <CandidateInfoSection
             fullName={profile?.fullName || user?.fullName}
@@ -302,7 +302,7 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
             isLoading={isProfileLoading}
           />
 
-          {/* Section 2: Chọn CV ứng tuyển */}
+          {/* Section 2: Chọn CV ứng tuyển + Xem trước PDF trong trang */}
           <CvPickerSection
             cvs={cvs}
             selectedCvId={selectedCvId}
@@ -313,22 +313,23 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
             fileInputRef={fileInputRef}
           />
 
-          {/* Section 3: On-Demand AI Match Preview (Option A) */}
+          {/* Section 3: On-Demand AI Match Preview */}
           {selectedCvId && (
             <MatchPreviewSection
               preview={matchPreview}
-              isLoading={isAnalyzing || isMatchQueryLoading}
+              isLoading={isMatchBusy}
               hasAnalyzed={hasAnalyzed}
-              onAnalyze={handleAnalyze}
+              onAnalyze={() => void handleAnalyze()}
               selectedCvTitle={selectedCv?.title}
               isCvChangedAfterAnalysis={isCvChangedAfterAnalysis}
+              scanKey={`${matchPreview?.cvId ?? ""}:${matchPreview?.matchScore ?? ""}:${scanRunId}`}
             />
           )}
 
           {/* Section 4: Thư giới thiệu */}
           <CoverLetterSection value={coverLetter} onChange={setCoverLetter} />
 
-          {/* Form Actions: Button-in-button trailing icon */}
+          {/* Form Actions */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
             <Link
               to={`/jobs/${jobId}`}
@@ -340,10 +341,10 @@ export function ApplyFormView({ jobId }: ApplyFormViewProps) {
             <button
               type="submit"
               disabled={applyMutation.isPending || !selectedCvId}
-              className="group w-full sm:w-auto inline-flex items-center justify-between gap-5 rounded-full bg-navy px-8 py-3.5 text-sm font-semibold text-white shadow-lg hover:bg-navy-secondary active:scale-[0.98] transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="group w-full sm:w-auto inline-flex items-center justify-between gap-5 rounded-full bg-navy px-8 py-3.5 text-sm font-semibold text-white shadow-md hover:bg-navy-secondary active:scale-[0.98] transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <span>{applyMutation.isPending ? "Đang gửi hồ sơ..." : "Xác nhận nộp đơn"}</span>
-              <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center transition-transform duration-300 group-hover:translate-x-1">
+              <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center transition-transform duration-200 group-hover:translate-x-1">
                 {applyMutation.isPending ? (
                   <IconLoader2 size={15} className="animate-spin" />
                 ) : (

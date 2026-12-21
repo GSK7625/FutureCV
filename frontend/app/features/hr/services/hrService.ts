@@ -172,6 +172,7 @@ export const hrService = {
       method: "GET",
       auth: true,
       signal,
+      timeoutMs: 90_000,
     });
   },
 };

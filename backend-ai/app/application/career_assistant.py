@@ -5,7 +5,7 @@ import re
 import time
 
 from app.application.text_sanitization import sanitize_free_text
-from app.contracts.career import CareerAssistantRequest, CareerAssistantResponse, CareerCvEvaluation
+from app.contracts.career import CareerAssistantRequest, CareerAssistantResponse, CareerCvEvaluation, ChatMessage
 from app.contracts.common import ResponseMeta
 from app.contracts.cv import StructuredCv
 from app.contracts.matching import MatchResult
@@ -44,12 +44,75 @@ _FOLLOWUPS_BLOCK_RE = re.compile(
 _STRAY_FOLLOWUPS_RE = re.compile(r"<<<FOLLOWUPS>>>.*$", re.DOTALL)
 
 
-def _detect_career_intent(message: str) -> str:
-    """Classify candidate inquiry into one of the 5 MVP counseling workflows."""
+_VALID_CAREER_INTENTS: frozenset[str] = frozenset(
+    {
+        "job_match_evaluation",
+        "skill_gap_analysis",
+        "rewrite_career_summary",
+        "cover_letter",
+        "learning_roadmap",
+        "general_counseling",
+    }
+)
+
+_EXPLICIT_REWRITE_SUMMARY_RE = re.compile(
+    r"(?:viết\s*lại|cập\s*nhật|tối\s*ưu|chỉnh\s*sửa|điều\s*chỉnh)\s+(?:phần\s+)?"
+    r"(?:career\s*summary|tóm\s*tắt\s*(?:định\s*hướng|nghề\s*nghiệp)|giới\s*thiệu\s*bản\s*thân)",
+    re.IGNORECASE,
+)
+
+_SKILL_GAP_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"kỹ\s*năng\s+(?:\S+\s+){0,4}(?:còn\s*)?thiếu", re.IGNORECASE),
+    re.compile(r"(?:thiếu|bổ\s*sung|cải\s*thiện|chuẩn\s*bị)\s+(?:\S+\s+){0,4}kỹ\s*năng", re.IGNORECASE),
+    re.compile(
+        r"kỹ\s*năng\s+(?:\S+\s+){0,4}(?:cần\s*(?:bổ\s*sung|ưu\s*tiên|chuẩn\s*bị|cải\s*thiện)|ưu\s*tiên\s*học|cốt\s*lõi)",
+        re.IGNORECASE,
+    ),
+)
+
+_REFINEMENT_FOLLOWUP_KWS: tuple[str, ...] = (
+    "ngắn hơn",
+    "rút gọn",
+    "ngắn gọn hơn",
+    "dài hơn",
+    "chi tiết hơn",
+    "dịch",
+    "tiếng anh",
+    "tiếng việt",
+    "in english",
+    "viết lại",
+    "chỉnh lại",
+    "sửa lại",
+    "trang trọng hơn",
+    "chuyên nghiệp hơn",
+    "thêm ví dụ",
+    "làm rõ hơn",
+    "rõ hơn",
+    "cụ thể hơn",
+    "bản khác",
+    "phiên bản khác",
+    "giọng văn",
+    "shorter",
+    "concise",
+    "translate",
+    "more detail",
+    "rewrite",
+)
+
+_EN_LANGUAGE_KWS: tuple[str, ...] = ("tiếng anh", "bằng anh", "english", "in english")
+_VI_LANGUAGE_KWS: tuple[str, ...] = ("tiếng việt", "bằng việt", "vietnamese")
+
+
+def _classify_message_intent(message: str) -> str:
+    """Classify a single message into one of the candidate counseling workflows."""
     lower = message.casefold()
+    if _EXPLICIT_REWRITE_SUMMARY_RE.search(lower):
+        return "rewrite_career_summary"
+
     cover_kws = ("cover letter", "thư ứng tuyển", "thư xin việc", "motivation letter", "email ứng tuyển")
     if any(kw in lower for kw in cover_kws):
         return "cover_letter"
+
     summary_kws = (
         "career summary",
         "tóm tắt định hướng",
@@ -62,9 +125,11 @@ def _detect_career_intent(message: str) -> str:
     )
     if any(kw in lower for kw in summary_kws):
         return "rewrite_career_summary"
+
     roadmap_kws = ("lộ trình", "roadmap", "học tập", "phát triển nghề nghiệp", "kế hoạch học", "học gì")
     if any(kw in lower for kw in roadmap_kws):
         return "learning_roadmap"
+
     gap_kws = (
         "kỹ năng còn thiếu",
         "thiếu kỹ năng",
@@ -73,18 +138,77 @@ def _detect_career_intent(message: str) -> str:
         "thiếu gì",
         "kỹ năng cần bổ sung",
     )
-    if any(kw in lower for kw in gap_kws):
+    if any(kw in lower for kw in gap_kws) or any(pattern.search(lower) for pattern in _SKILL_GAP_RES):
         return "skill_gap_analysis"
+
     match_kws = ("phù hợp", "match", "chấm điểm", "tương thích", "đánh giá cv", "đánh giá hồ sơ")
     if any(kw in lower for kw in match_kws):
         return "job_match_evaluation"
+
     return "general_counseling"
 
 
-def _wants_english_cover_letter(message: str) -> bool:
-    """Return True when candidate explicitly asks for an English Cover Letter."""
+def _is_short_followup_refinement(message: str) -> bool:
+    """Return True for short iterative refinement turns referencing the active workflow."""
+    stripped = message.strip()
+    if len(stripped) > 140:
+        return False
+    lower = stripped.casefold()
+    return any(kw in lower for kw in _REFINEMENT_FOLLOWUP_KWS)
+
+
+def _detect_career_intent(
+    message: str,
+    history: list[ChatMessage] | None = None,
+    explicit_intent: str | None = None,
+) -> str:
+    """Resolve workflow intent via explicit UI action, current text, or short follow-up inheritance."""
+    if explicit_intent in _VALID_CAREER_INTENTS:
+        return explicit_intent
+
+    detected = _classify_message_intent(message)
+    if detected != "general_counseling":
+        return detected
+
+    if history and _is_short_followup_refinement(message):
+        for turn in reversed(history):
+            if turn.role != "user":
+                continue
+            prior_intent = _classify_message_intent(turn.content)
+            if prior_intent != "general_counseling":
+                return prior_intent
+
+    return "general_counseling"
+
+
+def _wants_english_cover_letter(
+    message: str,
+    history: list[ChatMessage] | None = None,
+) -> bool:
+    """Return True when candidate requests an English Cover Letter or follows up on one."""
     lower = message.casefold()
-    return any(kw in lower for kw in ("tiếng anh", "bằng anh", "english", "in english"))
+    if any(kw in lower for kw in _VI_LANGUAGE_KWS):
+        return False
+    if any(kw in lower for kw in _EN_LANGUAGE_KWS):
+        return True
+
+    if history and _is_short_followup_refinement(message):
+        for turn in reversed(history):
+            if turn.role != "user":
+                continue
+            turn_intent = _classify_message_intent(turn.content)
+            turn_lower = turn.content.casefold()
+            if turn_intent == "cover_letter" or _is_short_followup_refinement(turn.content):
+                if any(kw in turn_lower for kw in _VI_LANGUAGE_KWS):
+                    return False
+                if any(kw in turn_lower for kw in _EN_LANGUAGE_KWS):
+                    return True
+                if turn_intent == "cover_letter":
+                    return False
+            elif turn_intent != "general_counseling":
+                break
+
+    return False
 
 
 def _build_workflow_instruction(intent: str, wants_english: bool, req: CareerAssistantRequest) -> str:
@@ -215,7 +339,7 @@ def _build_contextual_followups(
         target = f" vị trí {job_label}" if job_label else " mục tiêu này"
         candidates = [
             f"Tôi nên thực hành dự án mẫu nào để chứng minh các kỹ năng trong lộ trình cho{target}?",
-            "Hãy phân tích kỹ năng nào cần ưu tiên học trước trong 4 tuần đầu.",
+            "Hãy phân tích các kỹ năng còn thiếu cần ưu tiên học trước trong 4 tuần đầu.",
             "Viết lại Career Summary thể hiện định hướng phát triển nghề nghiệp hiện tại của tôi.",
         ]
     else:
@@ -224,7 +348,7 @@ def _build_contextual_followups(
             candidates = [
                 f"Đánh giá mức độ phù hợp giữa CV của tôi và {target}.",
                 "Phân tích các kỹ năng còn thiếu và cách cải thiện cụ thể.",
-                "Viết lại Career Summary hoặc Cover Letter phù hợp với vị trí này.",
+                "Viết Cover Letter cá nhân hóa phù hợp với vị trí này.",
             ]
         elif cv is not None:
             candidates = [
@@ -547,6 +671,28 @@ class CareerAssistantService:
                     clean_mr_exp = sanitize_free_text(mr.match_explanation)
                     if clean_mr_exp:
                         context_parts.append(f"Giải thích kết quả khớp: {clean_mr_exp}")
+                if mr.requirement_evidence:
+                    ev_lines: list[str] = []
+                    status_labels = {
+                        "evidenced": "Có bằng chứng",
+                        "mentioned_only": "Có nhắc đến, cần làm rõ",
+                        "missing": "Chưa tìm thấy",
+                    }
+                    for ev_item in mr.requirement_evidence[:15]:
+                        req_label = sanitize_free_text(ev_item.requirement)
+                        if not req_label:
+                            continue
+                        status_label = status_labels.get(ev_item.status, ev_item.status)
+                        detail_parts: list[str] = [status_label]
+                        if ev_item.location:
+                            detail_parts.append(sanitize_free_text(ev_item.location))
+                        if ev_item.snippet:
+                            detail_parts.append(f"\"{_truncate_text(sanitize_free_text(ev_item.snippet), 160)}\"")
+                        if ev_item.note:
+                            detail_parts.append(sanitize_free_text(ev_item.note))
+                        ev_lines.append(f"- {req_label}: {' | '.join(p for p in detail_parts if p)}")
+                    if ev_lines:
+                        context_parts.append("Đối chiếu yêu cầu JD với bằng chứng CV:\n" + "\n".join(ev_lines))
                 if mr.warning:
                     clean_warning = sanitize_free_text(mr.warning)
                     if clean_warning:
@@ -567,8 +713,8 @@ class CareerAssistantService:
         history_parts = [f"[{msg.role}]: {sanitize_free_text(msg.content)}" for msg in req.history[-10:]]
         chat_history_str = "\n".join(history_parts) if history_parts else "Chưa có lượt trò chuyện trước đó."
 
-        intent = _detect_career_intent(req.message)
-        wants_english = _wants_english_cover_letter(req.message)
+        intent = _detect_career_intent(req.message, history=req.history, explicit_intent=req.intent)
+        wants_english = _wants_english_cover_letter(req.message, history=req.history)
         workflow_instruction = _build_workflow_instruction(intent, wants_english, req)
 
         prompt = CAREER_ASSISTANT_USER_TEMPLATE_V1.format(

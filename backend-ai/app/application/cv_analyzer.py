@@ -12,7 +12,7 @@ from app.contracts.cv import (
     StructuredCv,
     WorkExperienceItem,
 )
-from app.contracts.cv_analysis import CvAnalysisResponse
+from app.contracts.cv_analysis import CvAnalysisResponse, CvPageText
 from app.core.config import Settings, get_settings
 from app.core.exceptions import DocumentParsingError
 from app.domain.cv.scoring import evaluate_cv_quality
@@ -44,7 +44,15 @@ class CvQualitativeFeedback(BaseModel):
     )
 
 
-def _build_experience_context(work_experience: list[WorkExperienceItem], max_chars: int = 2000) -> str:
+def _truncate_cleanly(text: str, limit: int = 800) -> str:
+    """Trim prose on a whitespace boundary so sentences are never sliced mid-word."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].strip()
+    return f"{cut}..." if cut else f"{text[:limit].strip()}..."
+
+
+def _build_experience_context(work_experience: list[WorkExperienceItem], max_chars: int = 3000) -> str:
     """Build grounded, PII-sanitized context for work experience, limited to max_chars."""
     if not work_experience:
         return "Chưa có"
@@ -61,10 +69,10 @@ def _build_experience_context(work_experience: list[WorkExperienceItem], max_cha
         if exp.description:
             clean_desc = sanitize_free_text(exp.description).replace("\n", " ").strip()
             if clean_desc:
-                header += f": {clean_desc[:300]}"
+                header += f": {_truncate_cleanly(clean_desc, 800)}"
         lines.append(header)
     result = "\n".join(lines)
-    return result[:max_chars].strip()
+    return _truncate_cleanly(result, max_chars).strip()
 
 
 def _build_education_context(education: list[EducationItem], max_chars: int = 1000) -> str:
@@ -87,7 +95,7 @@ def _build_education_context(education: list[EducationItem], max_chars: int = 10
     return result[:max_chars].strip()
 
 
-def _build_project_context(projects: list[ProjectItem], max_chars: int = 2000) -> str:
+def _build_project_context(projects: list[ProjectItem], max_chars: int = 3000) -> str:
     """Build grounded, PII-sanitized context for projects, limited to max_chars."""
     if not projects:
         return "Chưa có"
@@ -101,10 +109,10 @@ def _build_project_context(projects: list[ProjectItem], max_chars: int = 2000) -
         if proj.description:
             clean_desc = sanitize_free_text(proj.description).replace("\n", " ").strip()
             if clean_desc:
-                header += f": {clean_desc[:300]}"
+                header += f": {_truncate_cleanly(clean_desc, 800)}"
         lines.append(header)
     result = "\n".join(lines)
-    return result[:max_chars].strip()
+    return _truncate_cleanly(result, max_chars).strip()
 
 
 class CvAnalyzerService:
@@ -116,50 +124,129 @@ class CvAnalyzerService:
         self.settings = settings or get_settings()
 
     async def analyze_pdf(self, file_bytes: bytes) -> CvAnalysisResponse:
-        """Parse raw PDF document and perform end-to-end CV analysis with multimodal OCR fallback."""
-        raw_text = ""
-        is_scanned_pdf = False
-
-        try:
-            raw_text = await self.parser.parse_pdf(file_bytes)
-        except DocumentParsingError as exc:
-            if exc.details and exc.details.get("reason") == "empty_or_scanned_pdf":
-                is_scanned_pdf = True
-            else:
-                raise
+        """Parse PDF page by page, run selective Vision OCR on suspect pages, and analyze merged CV text."""
+        parsed_doc = await self.parser.parse_pdf_pages(file_bytes)
 
         enable_ocr = getattr(self.settings, "enable_ocr_fallback", True)
         char_threshold = getattr(self.settings, "ocr_min_char_threshold", 50)
+        image_coverage_threshold = getattr(self.settings, "ocr_image_coverage_threshold", 0.45)
+        image_page_max_chars = getattr(self.settings, "ocr_image_page_max_chars", 300)
+        render_dpi = getattr(self.settings, "ocr_render_dpi", 180)
 
-        # Trigger OCR fallback if PDF has no extractable text layer or suspiciously few characters
-        if enable_ocr and (is_scanned_pdf or len(raw_text.strip()) < char_threshold):
+        resolved_pages: list[CvPageText] = []
+        ocr_pages: list[int] = []
+        partial_pages: list[int] = []
+        unreadable_pages: list[int] = []
+        last_ocr_error: str | None = None
+        single_page_doc = len(parsed_doc.pages) == 1
+
+        def _record_fallback_page(page_num: int, text_raw: str, text_stripped: str) -> None:
+            if text_stripped:
+                resolved_pages.append(
+                    CvPageText(
+                        page_number=page_num,
+                        text=text_raw if single_page_doc else text_stripped,
+                        extraction_method="partial",
+                    )
+                )
+                partial_pages.append(page_num)
+            else:
+                resolved_pages.append(CvPageText(page_number=page_num, text="", extraction_method="unreadable"))
+                unreadable_pages.append(page_num)
+
+        for page in parsed_doc.pages:
+            native_raw = page.text
+            native_stripped = native_raw.strip()
+            char_count = len(native_stripped)
+            is_suspect = (
+                page.needs_ocr
+                or char_count < char_threshold
+                or (page.image_coverage_ratio >= image_coverage_threshold and char_count < image_page_max_chars)
+            )
+
+            if not is_suspect:
+                page_text = native_raw if single_page_doc else native_stripped
+                resolved_pages.append(
+                    CvPageText(page_number=page.page_number, text=page_text, extraction_method="text")
+                )
+                continue
+
+            if not enable_ocr:
+                _record_fallback_page(page.page_number, native_raw, native_stripped)
+                continue
+
             logger.info(
-                "PDF has insufficient text (%d chars). Attempting multimodal OCR fallback...",
-                len(raw_text.strip()),
+                "PDF page %d flagged for OCR (chars=%d, image_ratio=%.2f). Attempting Vision OCR...",
+                page.page_number,
+                char_count,
+                page.image_coverage_ratio,
+            )
+            page_png = await self.parser.render_page_image(file_bytes, page.page_number, dpi=render_dpi)
+            ocr_bytes, mime_type = (
+                (page_png, "image/png") if page_png is not None else (file_bytes, "application/pdf")
             )
             try:
-                ocr_text = await self.llm.extract_text_from_document(
-                    document_bytes=file_bytes,
-                    mime_type="application/pdf",
-                )
-                if ocr_text and len(ocr_text.strip()) > len(raw_text.strip()):
-                    raw_text = ocr_text.strip()
-                    logger.info("Multimodal OCR fallback succeeded (extracted %d chars)", len(raw_text))
+                ocr_text = (
+                    await self.llm.extract_text_from_document(
+                        document_bytes=ocr_bytes,
+                        mime_type=mime_type,
+                    )
+                ).strip()
+                if ocr_text and (not native_stripped or len(ocr_text) > len(native_stripped)):
+                    resolved_pages.append(
+                        CvPageText(page_number=page.page_number, text=ocr_text, extraction_method="ocr")
+                    )
+                    ocr_pages.append(page.page_number)
+                else:
+                    _record_fallback_page(page.page_number, native_raw, native_stripped)
             except Exception as ocr_exc:
-                logger.warning("Multimodal OCR fallback failed or not supported: %s", ocr_exc)
-                if not raw_text.strip():
-                    raise DocumentParsingError(
-                        "PDF document contains no extractable text and OCR fallback could not read the document",
-                        details={"reason": "empty_or_scanned_pdf", "ocr_error": str(ocr_exc)},
-                    ) from ocr_exc
+                last_ocr_error = str(ocr_exc)
+                logger.warning("Vision OCR failed on page %d: %s", page.page_number, ocr_exc)
+                _record_fallback_page(page.page_number, native_raw, native_stripped)
 
-        if not raw_text.strip():
+        merged_text = (
+            resolved_pages[0].text
+            if single_page_doc and resolved_pages
+            else "\n\n".join(p.text for p in resolved_pages if p.text.strip())
+        )
+
+        if not merged_text.strip():
+            details: dict[str, object] = {
+                "reason": "empty_or_scanned_pdf",
+                "unreadable_pages": unreadable_pages,
+            }
+            if last_ocr_error is not None:
+                details["ocr_error"] = last_ocr_error
+                raise DocumentParsingError(
+                    "PDF document contains no extractable text and OCR fallback could not read the document",
+                    details=details,
+                )
             raise DocumentParsingError(
                 "PDF document contains no extractable text (it may be a scanned image)",
-                details={"reason": "empty_or_scanned_pdf"},
+                details=details,
             )
 
-        return await self.analyze_text(raw_text)
+        warnings: list[str] = []
+        if partial_pages:
+            page_list = ", ".join(str(p) for p in partial_pages)
+            warnings.append(
+                f"Trang {page_list} chỉ đọc được một phần nội dung (OCR không thành công hoặc chưa đầy đủ); "
+                "vui lòng kiểm tra lại."
+            )
+        if unreadable_pages:
+            page_list = ", ".join(str(p) for p in unreadable_pages)
+            warnings.append(f"Không đọc được nội dung trang {page_list} (trang ảnh scan hoặc không có lớp văn bản).")
+
+        response = await self.analyze_text(merged_text)
+        return response.model_copy(
+            update={
+                "pages": resolved_pages,
+                "ocr_pages": ocr_pages,
+                "partial_pages": partial_pages,
+                "unreadable_pages": unreadable_pages,
+                "warnings": warnings,
+            }
+        )
 
     async def analyze_text(self, raw_text: str) -> CvAnalysisResponse:
         """Extract structured CV from raw text and compute quality score and improvement advice."""
@@ -200,9 +287,9 @@ class CvAnalyzerService:
         raw_certs = ", ".join(structured_cv.certificates) if structured_cv.certificates else "Không có"
         clean_certs = sanitize_free_text(raw_certs) if raw_certs != "Không có" else "Không có"
 
-        exp_ctx = _build_experience_context(structured_cv.work_experience, max_chars=2000)
+        exp_ctx = _build_experience_context(structured_cv.work_experience, max_chars=3000)
         edu_ctx = _build_education_context(structured_cv.education, max_chars=1000)
-        proj_ctx = _build_project_context(structured_cv.projects, max_chars=2000)
+        proj_ctx = _build_project_context(structured_cv.projects, max_chars=3000)
 
         analysis_prompt = CV_ANALYSIS_USER_PROMPT_TEMPLATE_V1.format(
             career_summary=clean_summary,

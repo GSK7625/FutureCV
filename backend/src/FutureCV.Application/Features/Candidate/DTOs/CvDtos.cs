@@ -14,4 +14,6 @@ public sealed record CvResponse(
     string? FileType,
     long? FileSizeBytes,
     bool IsPrimary,
-    DateTime UploadedAt);
+    DateTime UploadedAt,
+    string? Source = null,
+    string ParseStatus = "Pending");

@@ -1,6 +1,7 @@
-import { IconBriefcase, IconCalendar, IconMapPin, IconUsers } from "@tabler/icons-react";
+import { IconBriefcase, IconCalendar, IconMapPin, IconSchool, IconUsers } from "@tabler/icons-react";
 import { Badge, Button, Modal, Skeleton } from "~/components/ui";
 import { QueryBoundary } from "~/components/shared/QueryBoundary";
+import { formatEducationRequirement } from "../contracts/hrContracts";
 import { useEmployerJob } from "../hooks/useEmployerJobs";
 
 export function JobDetailsModal({ jobId, onClose, onEdit }: { jobId: string | null; onClose: () => void; onEdit: () => void }) {
@@ -21,6 +22,10 @@ export function JobDetailsModal({ jobId, onClose, onEdit }: { jobId: string | nu
               <span className="flex items-center gap-2"><IconBriefcase size={18} aria-hidden="true" />{job.employmentTypeName ?? "Chưa cập nhật loại hình"}</span>
               <span className="flex items-center gap-2"><IconUsers size={18} aria-hidden="true" />{job.positionsCount} vị trí</span>
               <span className="flex items-center gap-2"><IconCalendar size={18} aria-hidden="true" />{job.deadline ? new Date(job.deadline).toLocaleDateString("vi-VN") : "Không giới hạn hạn nộp"}</span>
+              <span className="flex items-center gap-2 sm:col-span-2">
+                <IconSchool size={18} aria-hidden="true" />
+                Học vấn: {formatEducationRequirement(job.educationRequirementState, job.educationRequirement)}
+              </span>
             </div>
             <DetailSection title="Mô tả công việc" content={job.description} />
             <DetailSection title="Yêu cầu" content={job.requirements} />

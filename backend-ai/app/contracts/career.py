@@ -9,6 +9,15 @@ from app.contracts.cv import StructuredCv
 from app.contracts.job import StructuredJob
 from app.contracts.matching import MatchResult
 
+CareerIntent = Literal[
+    "job_match_evaluation",
+    "skill_gap_analysis",
+    "rewrite_career_summary",
+    "cover_letter",
+    "learning_roadmap",
+    "general_counseling",
+]
+
 
 class CareerCvEvaluation(BaseModel):
     """Latest CV quality evaluation from AI CV Analyzer for the selected CV."""
@@ -69,6 +78,10 @@ class CareerAssistantRequest(BaseModel):
         description="Prior conversational messages (maximum 20 turns)",
     )
     context: CareerAssistantContext | None = Field(default=None, description="Candidate profile and job context")
+    intent: CareerIntent | None = Field(
+        default=None,
+        description="Optional explicit workflow intent supplied by structured UI actions",
+    )
 
     @field_validator("message")
     @classmethod

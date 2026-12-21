@@ -150,6 +150,7 @@ def test_match_result_exact_json_field_names():
         "explanation_details",
         "status",
         "warning",
+        "requirement_evidence",
         "meta",
     }
     assert set(dumped.keys()) == expected_exact_keys

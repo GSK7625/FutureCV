@@ -12,6 +12,8 @@ from app.contracts.cv import StructuredCv
 from app.contracts.job import StructuredJob
 from app.contracts.matching import (
     MATCH_RESULT_CONTRACT_VERSION,
+    CvPageReference,
+    CvSourceType,
     MatchExplanation,
     MatchResult,
 )
@@ -22,6 +24,7 @@ from app.domain.matching.experience_match import (
     calculate_total_experience_years,
 )
 from app.domain.matching.project_match import evaluate_project_relevance
+from app.domain.matching.requirement_evidence import extract_requirement_evidence
 from app.domain.matching.scoring import (
     MATCHING_ALGORITHM_VERSION,
     MATCHING_V1_ALGORITHM_VERSION,
@@ -45,6 +48,38 @@ from app.prompts.match_explanation_v1 import (
 )
 
 logger = get_logger(__name__)
+
+_GRADUATION_IN_PROGRESS_HINTS: tuple[str, ...] = (
+    "dự kiến",
+    "du kien",
+    "expected",
+    "hiện tại",
+    "hien tai",
+    "present",
+    "đang học",
+    "dang hoc",
+    "chờ bằng",
+    "cho bang",
+    "sắp tốt nghiệp",
+    "sap tot nghiep",
+    "in progress",
+    "ongoing",
+)
+
+
+def _build_candidate_degree_inputs(cv: StructuredCv) -> list[str]:
+    """Combine degree text with graduation-year in-progress hints when present."""
+    degrees: list[str] = []
+    for edu in cv.education:
+        if not edu.degree or not edu.degree.strip():
+            continue
+        degree_text = edu.degree.strip()
+        grad_year = (edu.graduation_year or "").strip()
+        if grad_year and any(hint in grad_year.lower() for hint in _GRADUATION_IN_PROGRESS_HINTS):
+            degrees.append(f"{degree_text} ({grad_year})")
+        else:
+            degrees.append(degree_text)
+    return degrees
 
 
 def _validate_match_explanation(
@@ -129,13 +164,28 @@ class MatchingService:
 
     @property
     def is_v1_active(self) -> bool:
-        """Return True if matching-v1-experimental algorithm is active."""
+        """Return True if hybrid semantic algorithm is configured."""
         return self.matching_algorithm == MATCHING_V1_ALGORITHM_VERSION
 
     @property
+    def effective_scoring_algorithm(self) -> str:
+        """Return the algorithm identifier that determines the authoritative match score."""
+        if self.is_v1_active and self.semantic_mode == "integrated":
+            return MATCHING_V1_ALGORITHM_VERSION
+        return MATCHING_ALGORITHM_VERSION
+
+    @property
     def algorithm_variant(self) -> str:
-        """Return the active matching algorithm variant identifier."""
+        """Return the configured matching algorithm identifier."""
         return self.matching_algorithm
+
+    def should_compute_embeddings(self, *, for_ranking: bool = False) -> bool:
+        """Return True when semantic embeddings should be computed for the active mode."""
+        if self.semantic_mode == "disabled" or self.embedding_provider is None:
+            return False
+        if for_ranking:
+            return self.is_v1_active
+        return self.semantic_mode == "advisory" or self.is_v1_active
 
     async def match(
         self,
@@ -144,6 +194,9 @@ class MatchingService:
         generate_explanation: bool = True,
         precomputed_job_embedding: list[float] | None = None,
         precomputed_cv_embedding: list[float] | None = None,
+        compute_semantic: bool | None = None,
+        cv_source: CvSourceType = "unknown",
+        cv_pages: list[CvPageReference] | None = None,
     ) -> MatchResult:
         """
         Evaluate candidate CV against a Job Posting using multi-criteria scoring.
@@ -191,10 +244,11 @@ class MatchingService:
         )
 
         # 4. Education matching
-        candidate_degrees = [edu.degree for edu in cv.education if edu.degree]
+        candidate_degrees = _build_candidate_degree_inputs(cv)
         edu_res = calculate_education_match(
             candidate_degrees=candidate_degrees,
             required_education=job.education_requirement,
+            requirement_state=job.education_requirement_state,
         )
 
         # 5. Project relevance evaluation
@@ -202,6 +256,16 @@ class MatchingService:
             projects=cv.projects,
             required_skills=job.required_skills,
             preferred_skills=job.preferred_skills,
+        )
+
+        # 5b. Per-requirement JD-to-CV evidence mapping (display-only; preserves scoring rules)
+        requirement_evidence = extract_requirement_evidence(
+            cv=cv,
+            required_skills=job.required_skills,
+            preferred_skills=job.preferred_skills,
+            scored_candidate_skills=all_candidate_skills,
+            cv_source=cv_source,
+            cv_pages=cv_pages,
         )
 
         # 6. Overall match score calculation
@@ -219,9 +283,14 @@ class MatchingService:
         semantic_score_int: int | None = None
         semantic_available = False
 
-        should_invoke_embeddings = (self.semantic_mode == "advisory" and self.embedding_provider is not None) or (
-            self.matching_algorithm == MATCHING_V1_ALGORITHM_VERSION and self.semantic_mode != "disabled"
-        )
+        if compute_semantic is False:
+            should_invoke_embeddings = False
+        elif compute_semantic is True:
+            should_invoke_embeddings = True
+        else:
+            should_invoke_embeddings = (self.semantic_mode == "advisory" and self.embedding_provider is not None) or (
+                self.matching_algorithm == MATCHING_V1_ALGORITHM_VERSION and self.semantic_mode != "disabled"
+            )
 
         if should_invoke_embeddings:
             if self.embedding_provider is None:
@@ -288,14 +357,15 @@ class MatchingService:
                     # In integrated mode, embedding failure must fail fast without silent fallback
                     raise
 
-        if self.semantic_mode == "integrated" and self.matching_algorithm == MATCHING_V1_ALGORITHM_VERSION:
-            # Integrated mode: blend semantic similarity into v1 final_score
+        if self.effective_scoring_algorithm == MATCHING_V1_ALGORITHM_VERSION:
+            # Integrated hybrid mode: blend semantic similarity into final_score
             overall_v1 = compute_overall_match_score_v1(
                 skill_res=skill_res,
                 exp_res=exp_res,
                 edu_res=edu_res,
                 proj_res=proj_res,
                 semantic_score=semantic_score,
+                semantic_available=semantic_available,
             )
             final_score = overall_v1.final_score
             skill_score = overall_v1.skill_score
@@ -304,7 +374,7 @@ class MatchingService:
             project_score = overall_v1.project_score
             effective_algorithm = MATCHING_V1_ALGORITHM_VERSION
         else:
-            # Advisory mode or baseline v0: authoritative score is strictly deterministic matching-v0
+            # Advisory mode, disabled mode, or baseline: authoritative score uses deterministic rule-based formula
             final_score = overall_v0.final_score
             skill_score = overall_v0.skill_score
             experience_score = overall_v0.experience_score
@@ -313,20 +383,22 @@ class MatchingService:
             effective_algorithm = MATCHING_ALGORITHM_VERSION
 
         # Check for insufficient job data
-        has_skills_req = bool(job.required_skills or job.preferred_skills)
-        has_exp_req = job.minimum_experience_years is not None and job.minimum_experience_years > 0.0
+        has_skills_req = skill_res.is_active
+        has_exp_req = exp_res.is_active
+        has_edu_req = edu_res.is_active
 
         status: str | None = None
         warning: str | None = None
 
-        if not has_skills_req and not has_exp_req:
+        if not has_skills_req and not has_exp_req and not has_edu_req:
             logger.warning(
-                "Job '%s' lacks sufficient criteria (both skills and experience requirements are missing) "
+                "Job '%s' lacks sufficient criteria (skills, experience, and education requirements are all inactive) "
                 "for reliable matching.",
                 job.title,
             )
             status = "insufficient_job_data"
             warning = "JD chưa có đủ tiêu chí để chấm độ phù hợp đáng tin cậy."
+            final_score = 0
 
         # 7. Explanation generation (LLM if requested with deterministic fallback on error or contradiction;
         # deterministic summary for bulk ranking)
@@ -348,7 +420,7 @@ class MatchingService:
         )
 
         semantic_section = ""
-        if (self.is_v1_active or self.semantic_mode == "advisory") and self.embedding_provider and semantic_score > 0:
+        if semantic_available and semantic_score > 0:
             semantic_section = f"\n- Độ tương đồng ngữ nghĩa (bổ trợ): {semantic_score:.1f}/100"
 
         explanation_details: MatchExplanation | None = None
@@ -515,13 +587,18 @@ class MatchingService:
         )
 
         emb_prov_name = (
-            self.embedding_provider.provider_name if (should_invoke_embeddings and self.embedding_provider) else None
+            self.embedding_provider.provider_name if (semantic_available and self.embedding_provider) else None
         )
         emb_model_name = (
-            self.embedding_provider.model_name if (should_invoke_embeddings and self.embedding_provider) else None
+            self.embedding_provider.model_name if (semantic_available and self.embedding_provider) else None
         )
 
-        semantic_mode_val = self.semantic_mode if (should_invoke_embeddings and self.embedding_provider) else None
+        if should_invoke_embeddings and self.embedding_provider:
+            semantic_mode_val: str | None = self.semantic_mode
+        elif self.is_v1_active and self.semantic_mode == "advisory":
+            semantic_mode_val = "advisory"
+        else:
+            semantic_mode_val = None
 
         meta = ResponseMeta(
             contract_version=MATCH_RESULT_CONTRACT_VERSION,
@@ -554,5 +631,6 @@ class MatchingService:
             explanation_details=explanation_details,
             status=status,
             warning=warning,
+            requirement_evidence=requirement_evidence,
             meta=meta,
         )
