@@ -19,9 +19,11 @@ import {
   IconCloudDownload,
   IconChevronDown,
   IconChevronUp,
+  IconFileText,
 } from "@tabler/icons-react";
 import { useSelectPrimaryCv } from "../../hooks/useCandidateCvs";
 import { CvAnalysisPanel } from "./CvAnalysisPanel";
+import { CvStructuredDataPanel } from "./CvStructuredDataPanel";
 import { RenameInput } from "./RenameInput";
 import { DeleteConfirmBanner } from "./DeleteConfirmBanner";
 import type { CvResponse } from "../../types";
@@ -40,6 +42,30 @@ function PrimaryBadge() {
     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gold/15 text-gold border border-gold/30 shadow-xs">
       <IconStar size={12} className="fill-gold" />
       CV chính
+    </span>
+  );
+}
+
+function ParseStatusBadge({ status }: { status?: string | null }) {
+  if (!status) return null;
+  const normalized = status.toLowerCase();
+  if (normalized === "parsed") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-success/10 text-success border border-success/25">
+        Đã phân tích
+      </span>
+    );
+  }
+  if (normalized === "failed") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-danger/10 text-danger border border-danger/25">
+        Lỗi phân tích
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-warning/10 text-warning border border-warning/25">
+      Chờ phân tích
     </span>
   );
 }
@@ -101,7 +127,11 @@ export function CvCard({
   onCancelDelete,
 }: CvCardProps) {
   const [isRenaming, setIsRenaming] = useState(false);
-  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [activeDrawer, setActiveDrawer] = useState<"none" | "analysis" | "structured">("none");
+
+  const toggleDrawer = (drawer: "analysis" | "structured") => {
+    setActiveDrawer((prev) => (prev === drawer ? "none" : drawer));
+  };
 
   const selectPrimary = useSelectPrimaryCv();
 
@@ -171,6 +201,7 @@ export function CvCard({
             {/* Badges container */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {cv.isPrimary && <PrimaryBadge />}
+              <ParseStatusBadge status={cv.parseStatus} />
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-navy/5 text-navy border border-navy/10">
                 File PDF
               </span>
@@ -219,16 +250,29 @@ export function CvCard({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowAnalysis((v) => !v)}
+              onClick={() => toggleDrawer("analysis")}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all active:scale-[0.98] ${
-                showAnalysis
+                activeDrawer === "analysis"
                   ? "border-navy bg-navy/5 text-navy font-bold"
                   : "border-border-strong bg-surface-low text-ink-variant hover:border-navy/30 hover:text-navy hover:bg-surface"
               }`}
             >
-              <IconChartBar size={14} className={showAnalysis ? "text-navy" : "text-gold"} />
+              <IconChartBar size={14} className={activeDrawer === "analysis" ? "text-navy" : "text-gold"} />
               <span>Xem điểm đánh giá</span>
-              {showAnalysis ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+              {activeDrawer === "analysis" ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleDrawer("structured")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-all active:scale-[0.98] ${
+                activeDrawer === "structured"
+                  ? "border-navy bg-navy/5 text-navy font-bold"
+                  : "border-border-strong bg-surface-low text-ink-variant hover:border-navy/30 hover:text-navy hover:bg-surface"
+              }`}
+            >
+              <IconFileText size={14} className={activeDrawer === "structured" ? "text-navy" : "text-gold"} />
+              <span>Dữ liệu trích xuất</span>
+              {activeDrawer === "structured" ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
             </button>
           </div>
 
@@ -246,10 +290,15 @@ export function CvCard({
           )}
         </div>
 
-        {/* Analysis Drawer Panel */}
-        {showAnalysis && (
+        {/* Analysis / Structured Data Drawer Panel */}
+        {activeDrawer === "analysis" && (
           <div className="pt-4 border-t border-border-subtle">
             <CvAnalysisPanel cvId={cv.id} />
+          </div>
+        )}
+        {activeDrawer === "structured" && (
+          <div className="pt-4 border-t border-border-subtle">
+            <CvStructuredDataPanel cvId={cv.id} />
           </div>
         )}
     </article>

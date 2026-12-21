@@ -137,6 +137,10 @@ export interface Job {
   companySize?: string;
   companyIndustry?: string;
   matchRate?: number;
+  matchExplanation?: string;
+  matchedSkills?: string[];
+  missingSkills?: string[];
+  isAiRecommended?: boolean;
   description?: string;
   descriptionList?: string[];
   requirements?: string[];
@@ -170,6 +174,45 @@ export interface JobListResult {
   hasPreviousPage: boolean;
   hasNextPage: boolean;
   isDemoFallback?: boolean;
+}
+
+export interface ApiJobSuggestionItem {
+  id: string;
+  companyId: string;
+  companyName: string;
+  companyLogoUrl?: string | null;
+  title: string;
+  categoryName?: string | null;
+  levelName?: string | null;
+  locationName?: string | null;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string;
+  deadline?: string | null;
+  matchScore: number;
+  matchExplanation: string;
+  matchedSkills: string[];
+  missingSkills: string[];
+  isAiRecommended?: boolean;
+  employmentTypeName?: string | null;
+  experienceYearsMin?: number | null;
+  experienceYearsMax?: number | null;
+  createdAt?: string | null;
+  cvId?: string | null;
+  cvTitle?: string | null;
+}
+
+export interface JobSuggestionFilters {
+  locationId?: string;
+  cvId?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface JobSuggestionsResult extends JobListResult {
+  isAiPersonalized: boolean;
+  cvId?: string | null;
+  cvTitle?: string | null;
 }
 
 export interface ApplicationDto {

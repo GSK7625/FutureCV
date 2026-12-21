@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
+from app.domain.cv.normalization import normalize_skill
+
 _SKILL_SCORE_CURVE: tuple[int, ...] = (0, 4, 7, 10, 13, 15, 17, 18, 19, 20)
 
 _METRIC_RE = re.compile(
@@ -22,6 +24,92 @@ class CvQualityEvaluation:
     strengths: list[str] = field(default_factory=list)
     weaknesses: list[str] = field(default_factory=list)
     improvement_suggestions: list[str] = field(default_factory=list)
+    missing_skills: list[str] = field(default_factory=list)
+
+
+_TRACK_RECOMMENDATIONS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        ("react", "vue.js", "angular", "next.js", "frontend", "front-end", "tailwind", "typescript", "html", "css"),
+        ("TypeScript", "Next.js", "Unit Testing", "Jest", "Tailwind CSS", "Docker", "Git", "CI/CD"),
+    ),
+    (
+        (
+            ".net",
+            "asp.net",
+            "c#",
+            "java",
+            "spring",
+            "fastapi",
+            "django",
+            "node.js",
+            "backend",
+            "back-end",
+            "go",
+            "php",
+        ),
+        ("Docker", "Unit Testing", "Redis", "PostgreSQL", "REST API", "CI/CD", "Git", "Kubernetes"),
+    ),
+    (
+        ("flutter", "react-native", "android", "ios", "kotlin", "swift", "mobile"),
+        ("REST API", "Unit Testing", "Git", "CI/CD", "Firebase"),
+    ),
+    (
+        ("pandas", "numpy", "tensorflow", "pytorch", "machine learning", "data science", "data engineer", "ai"),
+        ("Python", "SQL", "Docker", "Git", "MLOps", "Airflow"),
+    ),
+    (
+        ("qa", "tester", "testing", "selenium", "playwright", "cypress"),
+        ("Automation Testing", "API Testing", "SQL", "Git", "CI/CD"),
+    ),
+)
+
+_DEFAULT_MISSING_SKILLS: tuple[str, ...] = ("Git", "SQL", "Docker", "Unit Testing", "CI/CD")
+
+
+def _suggest_missing_skills(cv_dict: dict[str, Any], limit: int = 5) -> list[str]:
+    """Suggest domain-relevant complementary skills not already present in the CV."""
+    raw_skills = list(cv_dict.get("skills") or []) + list(cv_dict.get("technologies") or [])
+    for proj in cv_dict.get("projects") or []:
+        raw_skills.extend(_list_field(proj, "technologies"))
+
+    existing_norm: set[str] = set()
+    for item in raw_skills:
+        norm = normalize_skill(str(item or ""))
+        if norm:
+            existing_norm.add(norm)
+
+    context_parts: list[str] = [str(cv_dict.get("career_summary") or "")]
+    for exp in cv_dict.get("work_experience") or []:
+        context_parts.append(_str_field(exp, "job_title"))
+        context_parts.append(_str_field(exp, "description"))
+    for proj in cv_dict.get("projects") or []:
+        context_parts.append(_str_field(proj, "name"))
+        context_parts.append(_str_field(proj, "description"))
+    context_text = " ".join(context_parts).lower()
+
+    candidates: list[str] = []
+    seen_candidate: set[str] = set()
+
+    def _add_candidates(items: tuple[str, ...]) -> None:
+        for skill in items:
+            norm = normalize_skill(skill)
+            if norm and norm not in existing_norm and norm not in seen_candidate:
+                seen_candidate.add(norm)
+                candidates.append(skill)
+
+    matched_any_track = False
+    for triggers, recommended in _TRACK_RECOMMENDATIONS:
+        if any(
+            (normalize_skill(t) in existing_norm) or (t in context_text)
+            for t in triggers
+        ):
+            matched_any_track = True
+            _add_candidates(recommended)
+
+    if not matched_any_track or len(candidates) < limit:
+        _add_candidates(_DEFAULT_MISSING_SKILLS)
+
+    return candidates[:limit]
 
 
 def _str_field(item: Any, key: str) -> str:
@@ -272,10 +360,12 @@ def evaluate_cv_quality(cv_dict: dict[str, Any]) -> CvQualityEvaluation:
     proj_cert_pts = _score_projects_and_certs(cv_dict, exp_metric_hits, strengths, suggestions)
 
     final_score = max(0, min(100, contact_pts + summary_pts + skills_pts + exp_pts + edu_pts + proj_cert_pts))
+    missing_skills = _suggest_missing_skills(cv_dict)
 
     return CvQualityEvaluation(
         cv_score=final_score,
         strengths=strengths,
         weaknesses=weaknesses,
         improvement_suggestions=suggestions,
+        missing_skills=missing_skills,
     )

@@ -2,7 +2,7 @@
 
 import asyncio
 import base64
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 import json
 from typing import Any, TypeVar
 
@@ -266,6 +266,68 @@ class OpenAiProvider(LlmPort):
         data = await self._post_chat_completion(payload)
         content = self._extract_text_content(data)
         return content.strip()
+
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.3,
+    ) -> AsyncIterator[str]:
+        """Stream unstructured text deltas from OpenAI chat completions SSE."""
+        api_key = self._ensure_api_key()
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        messages: list[dict[str, str]] = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "stream": True,
+        }
+
+        try:
+            async with self._client.stream("POST", self.base_url, headers=headers, json=payload) as response:
+                if not response.is_success:
+                    status_code = response.status_code
+                    if status_code == 429:
+                        raise RateLimitExceededError("OpenAI rate limit reached during streaming")
+                    raise ProviderError(
+                        f"OpenAI streaming request failed with status {status_code}",
+                        provider="openai",
+                    )
+
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        break
+                    try:
+                        chunk_json = json.loads(data_str)
+                    except (ValueError, TypeError):
+                        continue
+                    if not isinstance(chunk_json, dict):
+                        continue
+                    choices = chunk_json.get("choices")
+                    if not isinstance(choices, list) or not choices:
+                        continue
+                    delta = choices[0].get("delta") if isinstance(choices[0], dict) else None
+                    content = delta.get("content") if isinstance(delta, dict) else None
+                    if isinstance(content, str) and content:
+                        yield content
+        except (RateLimitExceededError, ProviderError):
+            raise
+        except (httpx.RequestError, httpx.TimeoutException) as exc:
+            raise ProviderError(
+                f"Network/timeout error streaming from OpenAI ({exc.__class__.__name__})",
+                provider="openai",
+            ) from exc
 
     async def generate_structured(
         self,

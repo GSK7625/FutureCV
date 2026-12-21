@@ -13,6 +13,8 @@ from app.contracts.matching import (
     MATCH_RESULT_CONTRACT_VERSION,
     CandidateRankRequest,
     CandidateRankResponse,
+    JobRecommendRequest,
+    JobRecommendResponse,
     MatchingConfigResponse,
     MatchRequest,
     MatchResult,
@@ -124,3 +126,20 @@ async def rank_candidates(
     Reuses the single Matching Engine under bounded concurrency, sorted descending by match score.
     """
     return await service.rank_candidates(req)
+
+
+@router.post(
+    "/jobs/recommend",
+    response_model=JobRecommendResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Recommend and rank multiple Jobs for a single CV using the shared Matching Engine",
+)
+async def recommend_jobs(
+    req: JobRecommendRequest,
+    service: RankingService = Depends(get_ranking_service),
+) -> JobRecommendResponse:
+    """
+    Evaluate and rank a pool of job postings for a single candidate CV.
+    Reuses the single Matching Engine under bounded concurrency, sorted descending by match score.
+    """
+    return await service.recommend_jobs(req)

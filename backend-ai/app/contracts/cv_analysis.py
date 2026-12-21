@@ -53,6 +53,10 @@ class CvAnalysisResponse(BaseModel):
         default_factory=list,
         description="Actionable suggestions to improve CV quality and impact",
     )
+    missing_skills: list[str] = Field(
+        default_factory=list,
+        description="Recommended complementary skills missing from the CV for the candidate's domain",
+    )
     meta: ResponseMeta = Field(default_factory=ResponseMeta, description="Execution metadata")
     raw_text: str | None = Field(default=None, description="Raw extracted text of the CV document")
     pages: list[CvPageText] = Field(

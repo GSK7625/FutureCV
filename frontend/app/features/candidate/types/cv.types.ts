@@ -78,6 +78,7 @@ export interface StructuredCvDataDto {
   experiences: CvExperienceDto[];
   educations: CvEducationDto[];
   projects: CvProjectDto[];
+  certificates?: string[] | null;
 }
 
 export interface CvStructuredDataResponse {

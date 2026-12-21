@@ -1,7 +1,7 @@
 """Google Gemini LLM provider adapter using official google-genai SDK."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 import copy
 import json
 import re
@@ -279,6 +279,55 @@ class GeminiLlmProvider(LlmPort):
 
         return str(raw_text).strip()
 
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.3,
+    ) -> AsyncIterator[str]:
+        """Stream unstructured natural language text deltas from Gemini."""
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+        )
+
+        try:
+            stream = await asyncio.wait_for(
+                self._client.aio.models.generate_content_stream(
+                    model=self.model,
+                    contents=prompt,
+                    config=config,
+                ),
+                timeout=self.timeout,
+            )
+            async for chunk in stream:
+                text = getattr(chunk, "text", None)
+                if isinstance(text, str) and text:
+                    yield text
+        except errors.APIError as exc:
+            status_code = getattr(exc, "code", None)
+            if status_code == 429:
+                raise RateLimitExceededError("Gemini rate limit reached during streaming") from exc
+            raise ProviderError(
+                f"Gemini streaming request failed with status {status_code}",
+                provider="gemini",
+                details={"status_code": status_code},
+            ) from exc
+        except TimeoutError as exc:
+            raise ProviderError(
+                f"Gemini stream timed out after {self.timeout}s",
+                provider="gemini",
+            ) from exc
+        except (RateLimitExceededError, ProviderError):
+            raise
+        except Exception as exc:
+            logger.error("Unexpected error streaming from Gemini: %s", exc)
+            raise ProviderError(
+                "Unexpected error streaming from Gemini",
+                provider="gemini",
+                details={"error_type": exc.__class__.__name__},
+            ) from exc
+
     async def generate_structured(
         self,
         prompt: str,
@@ -391,3 +440,52 @@ class GeminiLlmProvider(LlmPort):
             )
 
         return str(raw_text).strip()
+
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.3,
+    ) -> AsyncIterator[str]:
+        """Stream unstructured natural language text deltas from Gemini."""
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+        )
+
+        try:
+            stream = await asyncio.wait_for(
+                self._client.aio.models.generate_content_stream(
+                    model=self.model,
+                    contents=prompt,
+                    config=config,
+                ),
+                timeout=self.timeout,
+            )
+            async for chunk in stream:
+                text = getattr(chunk, "text", None)
+                if isinstance(text, str) and text:
+                    yield text
+        except errors.APIError as exc:
+            status_code = getattr(exc, "code", None)
+            if status_code == 429:
+                raise RateLimitExceededError("Gemini rate limit reached during streaming") from exc
+            raise ProviderError(
+                f"Gemini streaming request failed with status {status_code}",
+                provider="gemini",
+                details={"status_code": status_code},
+            ) from exc
+        except TimeoutError as exc:
+            raise ProviderError(
+                f"Gemini stream timed out after {self.timeout}s",
+                provider="gemini",
+            ) from exc
+        except (RateLimitExceededError, ProviderError):
+            raise
+        except Exception as exc:
+            logger.error("Unexpected error streaming from Gemini: %s", exc)
+            raise ProviderError(
+                "Unexpected error streaming from Gemini",
+                provider="gemini",
+                details={"error_type": exc.__class__.__name__},
+            ) from exc

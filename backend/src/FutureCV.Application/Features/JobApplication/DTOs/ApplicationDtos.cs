@@ -102,11 +102,20 @@ public sealed record JobSuggestionResponse(
     int MatchScore,
     string MatchExplanation,
     IReadOnlyList<string> MatchedSkills,
-    IReadOnlyList<string> MissingSkills);
+    IReadOnlyList<string> MissingSkills,
+    bool IsAiRecommended = false,
+    string? EmploymentTypeName = null,
+    int? ExperienceYearsMin = null,
+    int? ExperienceYearsMax = null,
+    DateTime? CreatedAt = null,
+    Guid? CvId = null,
+    string? CvTitle = null);
 
 public sealed record JobSuggestionFilterRequest(
     int PageIndex = 1,
-    int PageSize = 10);
+    int PageSize = 10,
+    Guid? CvId = null,
+    Guid? LocationId = null);
 
 // -----------------------------------------------------------------------------
 // Recruiter DTOs (P4-UC04, P4-UC05, P4-UC06, P4-UC07)

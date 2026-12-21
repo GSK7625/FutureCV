@@ -1,6 +1,7 @@
 """Port interface for Large Language Model generation and structured extraction."""
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from typing import TypeVar
 
 from pydantic import BaseModel
@@ -32,6 +33,21 @@ class LlmPort(ABC):
     ) -> str:
         """Generate unstructured natural language text from a prompt."""
         raise NotImplementedError
+
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.3,
+    ) -> AsyncIterator[str]:
+        """Stream unstructured natural language text chunks from a prompt."""
+        text = await self.generate_text(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            temperature=temperature,
+        )
+        if text:
+            yield text
 
     @abstractmethod
     async def generate_structured(

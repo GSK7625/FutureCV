@@ -25,6 +25,7 @@ interface ChatThreadProps {
   chatPending: boolean;
   busy?: boolean;
   pendingQuestion: string | null;
+  streamingReply?: string;
   chatError: Error | null;
   failedQuestion: string | null;
   suggestedFollowups: string[];
@@ -90,6 +91,7 @@ export function ChatThread({
   chatPending,
   busy = false,
   pendingQuestion,
+  streamingReply = "",
   chatError,
   failedQuestion,
   suggestedFollowups,
@@ -105,13 +107,14 @@ export function ChatThread({
     const container = scrollRef.current;
     if (!container) return;
     const smooth =
+      !streamingReply &&
       typeof window !== "undefined" &&
       !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     container.scrollTo({
       top: container.scrollHeight,
       behavior: smooth ? "smooth" : "auto",
     });
-  }, [messages.length, chatPending, activeId, chatError]);
+  }, [messages.length, chatPending, streamingReply, activeId, chatError]);
 
   if (detailLoading) {
     return (
@@ -317,27 +320,48 @@ export function ChatThread({
               </div>
             </article>
 
-            <div role="status" className="flex items-start gap-3">
-              <div className="mt-1 hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-gold/40 bg-gold/10 text-gold sm:flex">
-                <IconSparkles size={16} className="animate-pulse" />
+            {streamingReply ? (
+              <div role="status" className="flex items-start gap-3">
+                <div className="mt-1 hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-gold/40 bg-gold/10 text-gold sm:flex">
+                  <IconSparkles size={16} className="animate-pulse" />
+                </div>
+                <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-gold/35 bg-white p-4 sm:p-5 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-navy">
+                      <IconSparkles size={14} className="text-gold sm:hidden" />
+                      Trợ lý nghề nghiệp FutureCV
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-gold/12 px-2 py-0.5 text-[11px] font-semibold text-navy">
+                      <span className="h-2 w-2 rounded-full bg-gold animate-pulse" aria-hidden="true" />
+                      Đang trả lời...
+                    </span>
+                  </div>
+                  <MarkdownContent content={streamingReply} />
+                </div>
               </div>
-              <div className="flex-1 rounded-2xl rounded-tl-sm border border-gold/30 bg-white px-4 py-3.5 shadow-xs">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="h-5 w-5 shrink-0 rounded-full border-2 border-navy/15 border-t-gold animate-spin"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="text-xs font-bold text-navy">
-                      Trợ lý AI đang phân tích ngữ cảnh và soạn phản hồi...
-                    </p>
-                    <p className="text-[11px] text-ink-muted">
-                      Đang tổng hợp dữ liệu CV, yêu cầu công việc và đưa ra gợi ý phù hợp nhất.
-                    </p>
+            ) : (
+              <div role="status" className="flex items-start gap-3">
+                <div className="mt-1 hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-gold/40 bg-gold/10 text-gold sm:flex">
+                  <IconSparkles size={16} className="animate-pulse" />
+                </div>
+                <div className="flex-1 rounded-2xl rounded-tl-sm border border-gold/30 bg-white px-4 py-3.5 shadow-xs">
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="h-5 w-5 shrink-0 rounded-full border-2 border-navy/15 border-t-gold animate-spin"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-xs font-bold text-navy">
+                        Trợ lý AI đang phân tích ngữ cảnh và soạn phản hồi...
+                      </p>
+                      <p className="text-[11px] text-ink-muted">
+                        Đang tổng hợp dữ liệu CV, yêu cầu công việc và đưa ra gợi ý phù hợp nhất.
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
           </>
         )}
 

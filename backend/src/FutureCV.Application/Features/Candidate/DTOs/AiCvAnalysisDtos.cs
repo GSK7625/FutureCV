@@ -50,7 +50,8 @@ public sealed record FastApiCvAnalysisResponseDto(
     [property: JsonPropertyName("ocr_pages")] List<int>? OcrPages = null,
     [property: JsonPropertyName("partial_pages")] List<int>? PartialPages = null,
     [property: JsonPropertyName("unreadable_pages")] List<int>? UnreadablePages = null,
-    [property: JsonPropertyName("warnings")] List<string>? Warnings = null);
+    [property: JsonPropertyName("warnings")] List<string>? Warnings = null,
+    [property: JsonPropertyName("missing_skills")] List<string>? MissingSkills = null);
 
 public static class FastApiCvMapper
 {

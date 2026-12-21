@@ -5,6 +5,7 @@
  */
 
 import { Link } from "react-router";
+import { IconSparkles } from "@tabler/icons-react";
 
 import { Button } from "~/components/ui/Button";
 import type { User } from "~/stores/useAuthStore";
@@ -48,11 +49,54 @@ export function MobileNavDrawer({
         >
           Tạo CV
         </Link>
+        {(!user || user.role === "candidate") && (
+          <Link
+            to="/candidate/career-assistant"
+            onClick={onClose}
+            className="flex items-center gap-2 rounded px-3 py-2.5 font-semibold text-navy hover:bg-surface-low hover:text-gold"
+          >
+            <IconSparkles size={16} className="shrink-0 text-gold" />
+            <span>Trợ lý nghề nghiệp AI</span>
+          </Link>
+        )}
 
         <div className="my-2 h-px bg-border-subtle" />
 
         {user ? (
           <>
+            {user.role === "candidate" && (
+              <>
+                <Link
+                  to="/candidate/cvs"
+                  onClick={onClose}
+                  className="rounded px-3 py-2.5 text-navy hover:bg-surface-low hover:text-gold"
+                >
+                  Quản lý CV
+                </Link>
+                <Link
+                  to="/candidate/saved-jobs"
+                  onClick={onClose}
+                  className="rounded px-3 py-2.5 text-navy hover:bg-surface-low hover:text-gold"
+                >
+                  Việc làm đã lưu
+                </Link>
+                <Link
+                  to="/candidate/applications"
+                  onClick={onClose}
+                  className="rounded px-3 py-2.5 text-navy hover:bg-surface-low hover:text-gold"
+                >
+                  Việc làm đã ứng tuyển
+                </Link>
+                <Link
+                  to="/candidate/profile"
+                  onClick={onClose}
+                  className="rounded px-3 py-2.5 text-navy hover:bg-surface-low hover:text-gold"
+                >
+                  Thông tin cá nhân
+                </Link>
+                <div className="my-1 h-px bg-border-subtle" />
+              </>
+            )}
             {user.role === "employer" && (
               <Link
                 to="/hr"
@@ -60,6 +104,15 @@ export function MobileNavDrawer({
                 className="rounded px-3 py-2.5 font-bold text-navy hover:bg-surface-low hover:text-gold"
               >
                 Vào trang Tuyển Dụng »
+              </Link>
+            )}
+            {user.role === "admin" && (
+              <Link
+                to="/admin"
+                onClick={onClose}
+                className="rounded px-3 py-2.5 font-bold text-navy hover:bg-surface-low hover:text-gold"
+              >
+                Vào trang Quản trị »
               </Link>
             )}
             <button

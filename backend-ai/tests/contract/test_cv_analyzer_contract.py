@@ -69,6 +69,7 @@ def test_cv_analysis_response_contract_fields():
         "strengths": ["Strong C# background"],
         "weaknesses": ["Needs more project details"],
         "improvement_suggestions": ["Add metrics to project descriptions"],
+        "missing_skills": ["Docker", "Unit Testing"],
         "meta": {
             "algorithm_version": "1.0.0",
             "prompt_version": "v1",
@@ -90,5 +91,8 @@ def test_cv_analysis_response_contract_fields():
     assert isinstance(dumped["weaknesses"], list)
     assert "improvement_suggestions" in dumped
     assert isinstance(dumped["improvement_suggestions"], list)
+    assert "missing_skills" in dumped
+    assert isinstance(dumped["missing_skills"], list)
+    assert dumped["missing_skills"] == ["Docker", "Unit Testing"]
     assert "meta" in dumped
     assert dumped["meta"]["correlation_id"] == "test-cid"

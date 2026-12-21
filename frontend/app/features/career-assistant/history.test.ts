@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { clearHistory, loadHistory, saveHistory, type SavedConversation } from "./history.ts";
+import { extractUserIdFromJwt } from "../../lib/jwt.ts";
 
 function storage() {
   const data = new Map<string, string>();
@@ -66,4 +67,19 @@ test("clears browser history only for the specified account", () => {
   clearHistory("a", store);
   assert.deepEqual(loadHistory("a", store), []);
   assert.deepEqual(loadHistory("b", store), [conversation]);
+});
+
+test("extracts user id from JWT sub or nameidentifier claims safely", () => {
+  const makeJwt = (payload: Record<string, unknown>) =>
+    `header.${Buffer.from(JSON.stringify(payload), "utf-8").toString("base64url")}.sig`;
+
+  assert.equal(extractUserIdFromJwt(makeJwt({ sub: "user-123" })), "user-123");
+  assert.equal(
+    extractUserIdFromJwt(
+      makeJwt({ "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier": "user-456" }),
+    ),
+    "user-456",
+  );
+  assert.equal(extractUserIdFromJwt("not-a-jwt"), "");
+  assert.equal(extractUserIdFromJwt(null), "");
 });

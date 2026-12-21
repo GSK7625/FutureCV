@@ -44,15 +44,72 @@ public sealed class CareerAssistantService(
     private readonly ILogger<CareerAssistantService> _logger = logger ?? NullLogger<CareerAssistantService>.Instance;
     private readonly ICareerMatchCache _matchCache = matchCache ?? new InMemoryCareerMatchCache();
 
+    private const string DefaultConversationTitle = "Cuộc trò chuyện mới";
+
+    private sealed record PreparedChatExecution(
+        FutureCV.Domain.Entities.Candidate Candidate,
+        CareerConversationEntity? Conversation,
+        IReadOnlyList<CareerMessage> HistoryForAi,
+        Guid? EffectiveCvId,
+        Guid? EffectiveJobId,
+        CareerAiRequest AiRequest,
+        bool MatchingUnavailable);
+
     public async Task<ServiceResult<CareerChatResponse>> ChatAsync(Guid userId, CareerChatRequest request, CancellationToken cancellationToken = default)
+    {
+        var preparedResult = await PrepareChatExecutionAsync(userId, request, cancellationToken);
+        if (!preparedResult.IsSuccess || preparedResult.Data is null)
+            return ServiceResult.Failure<CareerChatResponse>(preparedResult.ErrorMessage ?? "Yeu cau khong hop le.", preparedResult.ErrorType);
+
+        var prepared = preparedResult.Data;
+        var chatResult = await client.ChatAsync(prepared.AiRequest, cancellationToken);
+        if (!chatResult.IsSuccess || chatResult.Data is null || string.IsNullOrWhiteSpace(chatResult.Data.Reply))
+            return chatResult;
+
+        return await PersistChatTurnAsync(prepared, request.Message, chatResult.Data, cancellationToken);
+    }
+
+    public async Task<ServiceResult<CareerChatResponse>> ChatStreamAsync(
+        Guid userId,
+        CareerChatRequest request,
+        Func<string, Task> onDelta,
+        CancellationToken cancellationToken = default)
+    {
+        var preparedResult = await PrepareChatExecutionAsync(userId, request, cancellationToken);
+        if (!preparedResult.IsSuccess || preparedResult.Data is null)
+            return ServiceResult.Failure<CareerChatResponse>(preparedResult.ErrorMessage ?? "Yeu cau khong hop le.", preparedResult.ErrorType);
+
+        var prepared = preparedResult.Data;
+        var noticePrepended = false;
+        async Task HandleDeltaAsync(string delta)
+        {
+            if (prepared.MatchingUnavailable && !noticePrepended)
+            {
+                noticePrepended = true;
+                await onDelta($"{NoOfficialMatchNotice}\n\n");
+            }
+            await onDelta(delta);
+        }
+
+        var chatResult = await client.StreamChatAsync(prepared.AiRequest, HandleDeltaAsync, cancellationToken);
+        if (!chatResult.IsSuccess || chatResult.Data is null || string.IsNullOrWhiteSpace(chatResult.Data.Reply))
+            return chatResult;
+
+        return await PersistChatTurnAsync(prepared, request.Message, chatResult.Data, cancellationToken);
+    }
+
+    private async Task<ServiceResult<PreparedChatExecution>> PrepareChatExecutionAsync(
+        Guid userId,
+        CareerChatRequest request,
+        CancellationToken cancellationToken)
     {
         var validation = await validator.ValidateAsync(request, cancellationToken);
         if (!validation.IsValid)
-            return ServiceResult.Failure<CareerChatResponse>("Cau hoi hoac lich su chat khong hop le.");
+            return ServiceResult.Failure<PreparedChatExecution>("Cau hoi hoac lich su chat khong hop le.");
 
         var candidate = await db.Candidates.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && !x.IsDeleted, cancellationToken);
         if (candidate is null)
-            return ServiceResult.NotFound<CareerChatResponse>("Khong tim thay ho so ung vien.");
+            return ServiceResult.NotFound<PreparedChatExecution>("Khong tim thay ho so ung vien.");
 
         CareerConversationEntity? conversation = null;
         IReadOnlyList<CareerMessage> historyForAi;
@@ -64,14 +121,14 @@ public sealed class CareerAssistantService(
             conversation = await db.CareerConversations
                 .FirstOrDefaultAsync(x => x.Id == conversationId && !x.IsDeleted, cancellationToken);
             if (conversation is null)
-                return ServiceResult.NotFound<CareerChatResponse>("Khong tim thay cuoc tro chuyen.");
+                return ServiceResult.NotFound<PreparedChatExecution>("Khong tim thay cuoc tro chuyen.");
             if (conversation.CandidateId != candidate.Id)
-                return ServiceResult.Forbidden<CareerChatResponse>("Ban khong co quyen truy cap cuoc tro chuyen nay.");
+                return ServiceResult.Forbidden<PreparedChatExecution>("Ban khong co quyen truy cap cuoc tro chuyen nay.");
 
             if ((request.CvId.HasValue && request.CvId != conversation.CvId) ||
                 (request.JobId.HasValue && request.JobId != conversation.JobId))
             {
-                return ServiceResult.Failure<CareerChatResponse>(
+                return ServiceResult.Failure<PreparedChatExecution>(
                     "Khong the doi CV hoac viec lam trong cuoc tro chuyen da co. Vui long tao cuoc tro chuyen moi.");
             }
 
@@ -109,19 +166,19 @@ public sealed class CareerAssistantService(
         {
             var cv = await db.CandidateCvs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == cvId && x.CandidateId == candidate.Id && !x.IsDeleted, cancellationToken);
             if (cv is null)
-                return ServiceResult.NotFound<CareerChatResponse>("Khong tim thay CV.");
+                return ServiceResult.NotFound<PreparedChatExecution>("Khong tim thay CV.");
             if (cv.ParseStatus != "Parsed")
-                return ServiceResult.Conflict<CareerChatResponse>("CV chua phan tich xong. Vui long thu lai sau.");
+                return ServiceResult.Conflict<PreparedChatExecution>("CV chua phan tich xong. Vui long thu lai sau.");
             var parser = await db.CvParsers.AsNoTracking().FirstOrDefaultAsync(x => x.CvId == cvId, cancellationToken);
             try
             {
                 var data = JsonSerializer.Deserialize<StructuredCvDataDto>(parser?.ParsedDataJson ?? "null");
                 if (data is null)
-                    return ServiceResult.Conflict<CareerChatResponse>("CV chua co du lieu phan tich.");
+                    return ServiceResult.Conflict<PreparedChatExecution>("CV chua co du lieu phan tich.");
                 var mapped = AiMatchingMapper.ToAiStructuredCv(data);
                 if (mapped.CareerSummary?.Length > 4000 || !ValidSkills(mapped.Skills) || mapped.WorkExperience.Count > 30 ||
                     mapped.WorkExperience.Any(x => x.StartDate is not null && x.EndDate is not null && string.CompareOrdinal(x.StartDate, x.EndDate) > 0))
-                    return ServiceResult.Failure<CareerChatResponse>("CV vuot gioi han tu van hoac co ngay kinh nghiem khong hop le. Hay chinh sua hoac chon CV khac.");
+                    return ServiceResult.Failure<PreparedChatExecution>("CV vuot gioi han tu van hoac co ngay kinh nghiem khong hop le. Hay chinh sua hoac chon CV khac.");
 
                 var cvCertificates = await LoadCvCertificatesAsync(candidate.Id, cvId, mapped.Certificates, cancellationToken);
                 cvContext = BuildBoundedCvContext(mapped, cvCertificates);
@@ -133,7 +190,7 @@ public sealed class CareerAssistantService(
             }
             catch (JsonException)
             {
-                return ServiceResult.Conflict<CareerChatResponse>("Du lieu CV khong hop le. Vui long phan tich lai.");
+                return ServiceResult.Conflict<PreparedChatExecution>("Du lieu CV khong hop le. Vui long phan tich lai.");
             }
         }
 
@@ -147,12 +204,12 @@ public sealed class CareerAssistantService(
                 .FirstOrDefaultAsync(x => x.Id == jobId && !x.IsDeleted && !x.IsBanned && x.IsActive && !x.IsExpired &&
                     x.ApprovalStatus == JobApprovalStatus.Approved && (x.Deadline == null || x.Deadline > now), cancellationToken);
             if (job is null)
-                return ServiceResult.NotFound<CareerChatResponse>("Khong tim thay viec lam dang tuyen.");
+                return ServiceResult.NotFound<PreparedChatExecution>("Khong tim thay viec lam dang tuyen.");
             var mappedJob = AiMatchingMapper.ToAiStructuredJob(job);
             jobContext = new AiStructuredJobDto(mappedJob.Title, mappedJob.Description, mappedJob.RequiredSkills, mappedJob.PreferredSkills);
             if (string.IsNullOrWhiteSpace(jobContext.Title) || jobContext.Title.Length > 300 || jobContext.Description.Length > 20000 ||
                 !ValidSkills(jobContext.RequiredSkills) || !ValidSkills(jobContext.PreferredSkills))
-                return ServiceResult.Failure<CareerChatResponse>("Viec lam vuot gioi han tu van. Hay bo chon hoac chon viec lam khac.");
+                return ServiceResult.Failure<PreparedChatExecution>("Viec lam vuot gioi han tu van. Hay bo chon hoac chon viec lam khac.");
             matchingJob = mappedJob;
         }
 
@@ -165,32 +222,53 @@ public sealed class CareerAssistantService(
         }
 
         var normalizedIntent = string.IsNullOrWhiteSpace(request.Intent) ? null : request.Intent.Trim();
-        var chatResult = await client.ChatAsync(
-            new(request.Message, historyForAi, new(cvContext, jobContext, matchResult, cvEvaluationContext), normalizedIntent),
-            cancellationToken);
+        var aiRequest = new CareerAiRequest(
+            request.Message,
+            historyForAi,
+            new(cvContext, jobContext, matchResult, cvEvaluationContext),
+            normalizedIntent);
 
-        if (!chatResult.IsSuccess || chatResult.Data is null || string.IsNullOrWhiteSpace(chatResult.Data.Reply))
-            return chatResult;
+        return ServiceResult.Success(new PreparedChatExecution(
+            candidate,
+            conversation,
+            historyForAi,
+            effectiveCvId,
+            effectiveJobId,
+            aiRequest,
+            matchingUnavailable));
+    }
 
-        var finalReply = matchingUnavailable && !ContainsNoOfficialMatchNotice(chatResult.Data.Reply)
-            ? $"{NoOfficialMatchNotice}\n\n{chatResult.Data.Reply}"
-            : chatResult.Data.Reply;
+    private async Task<ServiceResult<CareerChatResponse>> PersistChatTurnAsync(
+        PreparedChatExecution prepared,
+        string userMessage,
+        CareerChatResponse responseData,
+        CancellationToken cancellationToken)
+    {
+        var finalReply = prepared.MatchingUnavailable && !ContainsNoOfficialMatchNotice(responseData.Reply)
+            ? $"{NoOfficialMatchNotice}\n\n{responseData.Reply}"
+            : responseData.Reply;
 
         var userMessageTime = DateTime.UtcNow;
         var assistantMessageTime = userMessageTime.AddMilliseconds(1);
 
+        var conversation = prepared.Conversation;
         if (conversation is null)
         {
             conversation = CareerConversationEntity.Create(
-                candidate.Id,
-                CareerConversationEntity.DeriveTitle(request.Message),
-                effectiveCvId,
-                effectiveJobId,
+                prepared.Candidate.Id,
+                CareerConversationEntity.DeriveTitle(userMessage),
+                prepared.EffectiveCvId,
+                prepared.EffectiveJobId,
                 userMessageTime);
             db.CareerConversations.Add(conversation);
         }
+        else if (prepared.HistoryForAi.Count == 0 &&
+                 string.Equals(conversation.Title, DefaultConversationTitle, StringComparison.Ordinal))
+        {
+            conversation.Rename(CareerConversationEntity.DeriveTitle(userMessage));
+        }
 
-        var userEntity = CareerMessageEntity.Create(conversation.Id, "user", request.Message, userMessageTime);
+        var userEntity = CareerMessageEntity.Create(conversation.Id, "user", userMessage, userMessageTime);
         var assistantEntity = CareerMessageEntity.Create(conversation.Id, "assistant", finalReply, assistantMessageTime);
         db.CareerMessages.Add(userEntity);
         db.CareerMessages.Add(assistantEntity);
@@ -198,7 +276,7 @@ public sealed class CareerAssistantService(
 
         await db.SaveChangesAsync(cancellationToken);
 
-        return ServiceResult.Success(chatResult.Data with
+        return ServiceResult.Success(responseData with
         {
             Reply = finalReply,
             ConversationId = conversation.Id

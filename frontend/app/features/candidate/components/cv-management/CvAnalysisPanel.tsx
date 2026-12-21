@@ -1,9 +1,9 @@
 /**
  * @file CvAnalysisPanel.tsx
  * @description Panel hiển thị điểm phân tích chất lượng CV (FC-82, Screen 2).
- * - Gọi GET /cvs/{id}/analysis (BE tự chấm lần đầu, rule-based, không polling AI).
+ * - Gọi GET /cvs/{id}/analysis (BE tự chấm lần đầu nếu chưa có đánh giá).
  * - Nút "Chấm lại" gọi POST /cvs/{id}/analyze.
- * - KHÔNG gọi là "AI" hay "ATS match" trên giao diện.
+ * - Hiển thị điểm CV, điểm mạnh, điểm yếu, gợi ý cải thiện và kỹ năng nên bổ sung.
  */
 
 import {

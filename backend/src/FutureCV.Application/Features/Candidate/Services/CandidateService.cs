@@ -410,6 +410,12 @@ public class CandidateService : ICandidateService
                     };
                     _context.CvParsers.Add(parser);
 
+                    var aiMissingSkills = NormalizeSkillSuggestions(analysis.MissingSkills, structuredData.Skills);
+                    if (aiMissingSkills.Count == 0)
+                    {
+                        aiMissingSkills = EvaluateCvQuality(structuredData).MissingSkills;
+                    }
+
                     var evaluation = new CvEvaluation
                     {
                         CvId = cv.Id,
@@ -417,7 +423,7 @@ public class CandidateService : ICandidateService
                         StrengthsJson = JsonSerializer.Serialize(analysis.Strengths ?? []),
                         WeaknessesJson = JsonSerializer.Serialize(analysis.Weaknesses ?? []),
                         ImprovementsJson = JsonSerializer.Serialize(analysis.ImprovementSuggestions ?? []),
-                        MissingSkillsJson = "[]",
+                        MissingSkillsJson = JsonSerializer.Serialize(aiMissingSkills),
                         ModelVersion = "AI-v1",
                         GeneratedAt = DateTime.UtcNow
                     };
@@ -734,6 +740,7 @@ public class CandidateService : ICandidateService
                 .Include(c => c.Experiences)
                 .Include(c => c.Educations)
                 .Include(c => c.Projects)
+                .Include(c => c.Certificates)
                 .FirstOrDefaultAsync(c => c.UserId == userId, cancellationToken);
 
             var email = await GetUserEmailAsync(userId);
@@ -746,7 +753,8 @@ public class CandidateService : ICandidateService
                 candidate?.Skills.Select(s => s.Skill?.Name ?? string.Empty).Where(s => !string.IsNullOrEmpty(s)).ToList() ?? [],
                 candidate?.Experiences.Where(e => !e.IsDeleted).Select(e => new CvExperienceDto(e.CompanyName, e.Position, e.StartDate, e.EndDate, e.IsCurrent, e.Description)).ToList() ?? [],
                 candidate?.Educations.Where(e => !e.IsDeleted).Select(e => new CvEducationDto(e.School, e.Degree, e.Major, e.StartYear, e.EndYear, e.Description)).ToList() ?? [],
-                candidate?.Projects.Where(p => !p.IsDeleted).Select(p => new CvProjectDto(p.Name, p.Role, p.StartDate, p.EndDate, p.IsCurrent, p.Description, null)).ToList() ?? []
+                candidate?.Projects.Where(p => !p.IsDeleted).Select(p => new CvProjectDto(p.Name, p.Role, p.StartDate, p.EndDate, p.IsCurrent, p.Description, null)).ToList() ?? [],
+                candidate?.Certificates.Where(cert => !cert.IsDeleted && !string.IsNullOrWhiteSpace(cert.Name)).Select(cert => cert.Name.Trim()).ToList()
             );
 
             var json = JsonSerializer.Serialize(data);
@@ -813,7 +821,25 @@ public class CandidateService : ICandidateService
         var parser = await _context.CvParsers
             .FirstOrDefaultAsync(p => p.CvId == cvId, cancellationToken);
 
-        var json = JsonSerializer.Serialize(request.Data);
+        // Preserve existing PDF page provenance if client omits Pages when editing
+        List<CvPageTextDto>? existingPages = null;
+        if (parser is not null && !string.IsNullOrWhiteSpace(parser.ParsedDataJson))
+        {
+            try
+            {
+                existingPages = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson)?.Pages;
+            }
+            catch
+            {
+                existingPages = null;
+            }
+        }
+
+        var dataToSave = request.Data.Pages is { Count: > 0 }
+            ? request.Data
+            : request.Data with { Pages = existingPages };
+
+        var json = JsonSerializer.Serialize(dataToSave);
 
         if (parser is null)
         {
@@ -850,7 +876,7 @@ public class CandidateService : ICandidateService
             cv.ParseStatus,
             parser.IsVerifiedByUser,
             parser.VerifiedAt,
-            request.Data,
+            dataToSave,
             parser.RawText
         );
 
@@ -869,21 +895,62 @@ public class CandidateService : ICandidateService
         if (parser is null || string.IsNullOrWhiteSpace(parser.RawText))
             return ServiceResult.Failure<CvStructuredDataResponse>("No initial parsed data available to revert to.", ServiceErrorType.Validation);
 
-        parser.ParsedDataJson = parser.RawText;
+        List<CvPageTextDto>? existingPages = null;
+        if (!string.IsNullOrWhiteSpace(parser.ParsedDataJson))
+        {
+            try
+            {
+                existingPages = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson)?.Pages;
+            }
+            catch
+            {
+                existingPages = null;
+            }
+        }
+
+        StructuredCvDataDto? revertedData = null;
+        try
+        {
+            revertedData = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.RawText);
+        }
+        catch (JsonException)
+        {
+            revertedData = null;
+        }
+
+        if (revertedData is not null)
+        {
+            if (revertedData.Pages is not { Count: > 0 } && existingPages is { Count: > 0 })
+            {
+                revertedData = revertedData with { Pages = existingPages };
+            }
+        }
+        else if (_aiCvClient != null)
+        {
+            // RawText is plain extracted PDF text; re-extract structured CV via AI service
+            var aiResult = await _aiCvClient.AnalyzeTextAsync(
+                parser.RawText, cv!.CandidateId.ToString(), cancellationToken: cancellationToken);
+
+            if (aiResult.IsSuccess && aiResult.Data?.StructuredCv != null)
+            {
+                var mappedPages = existingPages?.Select(p =>
+                    new FastApiCvPageTextDto(p.PageNumber, p.Text, p.ExtractionMethod ?? "text")).ToList();
+                revertedData = FastApiCvMapper.ToStructuredCvDataDto(aiResult.Data.StructuredCv, mappedPages);
+            }
+        }
+
+        if (revertedData is null)
+        {
+            return ServiceResult.Failure<CvStructuredDataResponse>(
+                "Could not restore original structured CV data from raw text.",
+                ServiceErrorType.Validation);
+        }
+
+        parser.ParsedDataJson = JsonSerializer.Serialize(revertedData);
         parser.IsVerifiedByUser = false;
         parser.VerifiedAt = null;
 
         await _context.SaveChangesAsync(cancellationToken);
-
-        StructuredCvDataDto data;
-        try
-        {
-            data = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson) ?? FallbackEmptyStructuredData();
-        }
-        catch
-        {
-            data = FallbackEmptyStructuredData();
-        }
 
         var response = new CvStructuredDataResponse(
             cv!.Id,
@@ -892,7 +959,7 @@ public class CandidateService : ICandidateService
             cv.ParseStatus,
             parser.IsVerifiedByUser,
             parser.VerifiedAt,
-            data,
+            revertedData,
             parser.RawText
         );
 
@@ -955,7 +1022,9 @@ public class CandidateService : ICandidateService
         string modelVersion = "1.0";
 
         var parser = await _context.CvParsers.FirstOrDefaultAsync(p => p.CvId == cvId, cancellationToken);
-        var rawTextToAnalyze = parser?.RawText ?? JsonSerializer.Serialize(data);
+        var rawTextToAnalyze = parser?.IsVerifiedByUser == true
+            ? BuildPlainTextFromStructuredData(data)
+            : (!string.IsNullOrWhiteSpace(parser?.RawText) ? parser.RawText : BuildPlainTextFromStructuredData(data));
 
         bool aiSuccess = false;
         if (_aiCvClient != null && !string.IsNullOrWhiteSpace(rawTextToAnalyze))
@@ -971,7 +1040,8 @@ public class CandidateService : ICandidateService
                     strengths = aiResult.Data.Strengths ?? [];
                     weaknesses = aiResult.Data.Weaknesses ?? [];
                     improvements = aiResult.Data.ImprovementSuggestions ?? [];
-                    missingSkills = [];
+                    var aiMissingSkills = NormalizeSkillSuggestions(aiResult.Data.MissingSkills, data.Skills);
+                    missingSkills = aiMissingSkills.Count > 0 ? aiMissingSkills : EvaluateCvQuality(data).MissingSkills;
                     modelVersion = "AI-v1";
                     aiSuccess = true;
                 }
@@ -1391,11 +1461,160 @@ public class CandidateService : ICandidateService
 
         score = Math.Clamp(score, 0, 100);
 
+        missingSkills = SuggestMissingSkillsForProfile(data, validSkills);
+
         return (score, strengths, weaknesses, improvements, missingSkills);
+    }
+
+    private static List<string> NormalizeSkillSuggestions(
+        IEnumerable<string>? suggested,
+        IEnumerable<string>? existingSkills)
+    {
+        if (suggested is null) return [];
+
+        var existingSet = new HashSet<string>(
+            (existingSkills ?? [])
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var skill in suggested)
+        {
+            var trimmed = skill?.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            if (existingSet.Contains(trimmed) || !seen.Add(trimmed)) continue;
+            result.Add(trimmed);
+            if (result.Count >= 6) break;
+        }
+
+        return result;
+    }
+
+    private static List<string> SuggestMissingSkillsForProfile(
+        StructuredCvDataDto data,
+        IReadOnlyCollection<string> validSkills)
+    {
+        var context = string.Join(" ", new[]
+        {
+            data.Summary ?? string.Empty,
+            string.Join(" ", validSkills),
+            string.Join(" ", data.Experiences.Select(e => $"{e.Position} {e.Description}")),
+            string.Join(" ", data.Projects.Select(p => $"{p.Name} {p.Technologies} {p.Description}"))
+        }).ToLowerInvariant();
+
+        var candidates = new List<string>();
+        if (context.Contains("react") || context.Contains("vue") || context.Contains("angular") ||
+            context.Contains("frontend") || context.Contains("front-end") || context.Contains("next.js"))
+        {
+            candidates.AddRange(["TypeScript", "Next.js", "Unit Testing", "Tailwind CSS", "Docker"]);
+        }
+        if (context.Contains(".net") || context.Contains("c#") || context.Contains("java") ||
+            context.Contains("python") || context.Contains("node") || context.Contains("backend") ||
+            context.Contains("back-end") || context.Contains("fastapi"))
+        {
+            candidates.AddRange(["Docker", "Unit Testing", "Redis", "PostgreSQL", "CI/CD"]);
+        }
+        if (candidates.Count == 0)
+        {
+            candidates.AddRange(["Git", "SQL", "Docker", "Unit Testing", "CI/CD"]);
+        }
+        else
+        {
+            candidates.AddRange(["Git", "SQL", "Docker", "Unit Testing", "CI/CD"]);
+        }
+
+        var normalized = NormalizeSkillSuggestions(candidates, validSkills);
+        return normalized.Take(5).ToList();
     }
 
     private static StructuredCvDataDto FallbackEmptyStructuredData() =>
         new(string.Empty, null, null, null, [], [], [], []);
+
+    private static string BuildPlainTextFromStructuredData(StructuredCvDataDto data)
+    {
+        var sb = new System.Text.StringBuilder();
+
+        if (!string.IsNullOrWhiteSpace(data.FullName)) sb.AppendLine(data.FullName.Trim());
+        var contactParts = new[] { data.Email, data.Phone }
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(s => s!.Trim())
+            .ToList();
+        if (contactParts.Count > 0) sb.AppendLine(string.Join(" | ", contactParts));
+
+        if (!string.IsNullOrWhiteSpace(data.Summary))
+        {
+            sb.AppendLine();
+            sb.AppendLine("SUMMARY");
+            sb.AppendLine(data.Summary.Trim());
+        }
+
+        var skills = data.Skills.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
+        if (skills.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("SKILLS");
+            sb.AppendLine(string.Join(", ", skills));
+        }
+
+        if (data.Experiences.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("EXPERIENCE");
+            foreach (var exp in data.Experiences)
+            {
+                var period = exp.IsCurrent
+                    ? $"{exp.StartDate:yyyy-MM} - Present"
+                    : (exp.EndDate.HasValue ? $"{exp.StartDate:yyyy-MM} - {exp.EndDate.Value:yyyy-MM}" : $"{exp.StartDate:yyyy-MM}");
+                sb.AppendLine($"{exp.Position} - {exp.CompanyName} ({period})");
+                if (!string.IsNullOrWhiteSpace(exp.Description)) sb.AppendLine(exp.Description.Trim());
+            }
+        }
+
+        if (data.Educations.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("EDUCATION");
+            foreach (var edu in data.Educations)
+            {
+                var years = (edu.StartYear, edu.EndYear) switch
+                {
+                    (not null, not null) => $" ({edu.StartYear} - {edu.EndYear})",
+                    (null, not null) => $" ({edu.EndYear})",
+                    (not null, null) => $" ({edu.StartYear})",
+                    _ => string.Empty
+                };
+                sb.AppendLine($"{edu.School} - {edu.Degree} {edu.Major}{years}".Trim());
+                if (!string.IsNullOrWhiteSpace(edu.Description)) sb.AppendLine(edu.Description.Trim());
+            }
+        }
+
+        var certs = data.Certificates?.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()).ToList();
+        if (certs is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("CERTIFICATES");
+            foreach (var c in certs) sb.AppendLine($"- {c}");
+        }
+
+        if (data.Projects.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("PROJECTS");
+            foreach (var p in data.Projects)
+            {
+                var tech = !string.IsNullOrWhiteSpace(p.Technologies) ? $" [{p.Technologies.Trim()}]" : string.Empty;
+                var role = !string.IsNullOrWhiteSpace(p.Role) ? $" ({p.Role.Trim()})" : string.Empty;
+                sb.AppendLine($"{p.Name}{role}{tech}");
+                if (!string.IsNullOrWhiteSpace(p.Description)) sb.AppendLine(p.Description.Trim());
+            }
+        }
+
+        var text = sb.ToString().Trim();
+        return string.IsNullOrWhiteSpace(text) ? JsonSerializer.Serialize(data) : text;
+    }
 
     private static List<string> DeserializeList(string? json)
     {

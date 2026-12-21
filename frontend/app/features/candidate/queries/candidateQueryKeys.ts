@@ -2,6 +2,7 @@ export const candidateQueryKeys = {
   jobs: {
     all: ["candidate", "jobs"] as const,
     list: (filters: unknown) => ["candidate", "jobs", "list", filters] as const,
+    suggestions: (filters: unknown) => ["candidate", "jobs", "suggestions", filters] as const,
     detail: (id: string) => ["candidate", "jobs", "detail", id] as const,
     masterData: ["candidate", "jobs", "master-data"] as const,
   },
@@ -13,6 +14,7 @@ export const candidateQueryKeys = {
     all: ["candidate", "cvs"] as const,
     detail: (id: string) => ["candidate", "cvs", "detail", id] as const,
     analysis: (id: string) => ["candidate", "cvs", "analysis", id] as const,
+    structuredData: (id: string) => ["candidate", "cvs", "structured-data", id] as const,
   },
   applications: {
     all: ["candidate", "applications"] as const,

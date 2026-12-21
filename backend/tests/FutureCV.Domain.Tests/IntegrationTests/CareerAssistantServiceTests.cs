@@ -630,4 +630,35 @@ public class CareerAssistantServiceTests
         Assert.Equal(cv.Id, result.Data[0].CvId);
         Assert.Null(result.Data[1].CvId);
     }
+
+    [Fact]
+    public async Task ChatStreamAsync_StreamsDeltasAndAutoRenamesDefaultConversationTitle()
+    {
+        using var db = Db();
+        var (candidate, cv, job) = SeedValidCvAndJob(db);
+        var client = new Client { Reply = "Lộ trình Backend gồm SQL, Docker và CI/CD." };
+        var service = Service(db, client);
+
+        var created = await service.CreateConversationAsync(candidate.UserId, new(null, cv.Id, job.Id));
+        Assert.True(created.IsSuccess);
+        Assert.Equal("Cuộc trò chuyện mới", created.Data!.Title);
+
+        var streamed = new List<string>();
+        var chatResult = await service.ChatStreamAsync(
+            candidate.UserId,
+            new("Tôi nên học thêm gì để trở thành Backend Developer?", [], ConversationId: created.Data.Id),
+            delta =>
+            {
+                streamed.Add(delta);
+                return Task.CompletedTask;
+            });
+
+        Assert.True(chatResult.IsSuccess);
+        Assert.NotEmpty(streamed);
+        Assert.Contains("Lộ trình Backend", string.Concat(streamed));
+
+        var updatedConv = await db.CareerConversations.FirstAsync(c => c.Id == created.Data.Id);
+        Assert.Equal("Tôi nên học thêm gì để trở thành Backend Developer?", updatedConv.Title);
+        Assert.Equal(2, db.CareerMessages.Count(m => m.ConversationId == created.Data.Id));
+    }
 }

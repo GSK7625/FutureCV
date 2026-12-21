@@ -361,48 +361,191 @@ public class ApplicationService : IApplicationService
     {
         var candidate = await _context.Candidates
             .Include(c => c.Skills)
-            .FirstOrDefaultAsync(c => c.UserId == userId, cancellationToken);
+                .ThenInclude(cs => cs.Skill)
+            .Include(c => c.CVs)
+            .FirstOrDefaultAsync(c => c.UserId == userId && !c.IsDeleted, cancellationToken);
 
         if (candidate is null)
             return ServiceResult.NotFound<PagedResult<JobSuggestionResponse>>("Candidate profile not found.");
 
+        CandidateCv? selectedCv = null;
+        if (filter.CvId.HasValue)
+        {
+            selectedCv = candidate.CVs.FirstOrDefault(c => c.Id == filter.CvId.Value && !c.IsDeleted);
+            if (selectedCv is null)
+                return ServiceResult.NotFound<PagedResult<JobSuggestionResponse>>("The specified CV was not found in your profile.");
+        }
+        else
+        {
+            selectedCv = candidate.CVs
+                .Where(c => !c.IsDeleted)
+                .OrderByDescending(c => c.IsPrimary)
+                .ThenByDescending(c => c.CreatedAt)
+                .FirstOrDefault();
+        }
+
         var now = DateTime.UtcNow;
 
-        // Fetch active, approved, non-expired jobs
-        var activeJobs = await _context.Jobs
+        // Fetch active, approved, non-banned, non-expired jobs
+        var jobsQuery = _context.Jobs
             .AsNoTracking()
             .Include(j => j.Company)
             .Include(j => j.Category)
             .Include(j => j.Level)
             .Include(j => j.Location)
+            .Include(j => j.EmploymentType)
             .Include(j => j.JobSkills)
                 .ThenInclude(js => js.Skill)
-            .Where(j => !j.IsDeleted && j.IsActive && j.ApprovalStatus == JobApprovalStatus.Approved && (!j.Deadline.HasValue || j.Deadline.Value >= now))
-            .ToListAsync(cancellationToken);
+            .Where(j => !j.IsDeleted
+                && !j.IsBanned
+                && j.IsActive
+                && j.ApprovalStatus == JobApprovalStatus.Approved
+                && (!j.Deadline.HasValue || j.Deadline.Value >= now));
 
-        // Score each job using Rule-Based matching engine
-        var scoredJobs = activeJobs
-            .Select(j =>
+        if (filter.LocationId.HasValue)
+        {
+            jobsQuery = jobsQuery.Where(j => j.LocationId == filter.LocationId.Value);
+        }
+
+        var activeJobs = await jobsQuery.ToListAsync(cancellationToken);
+
+        var scoredJobs = new List<(
+            Job Job,
+            int Score,
+            string Explanation,
+            IReadOnlyList<string> MatchedSkills,
+            IReadOnlyList<string> MissingSkills,
+            bool IsAiRecommended)>();
+
+        bool aiSucceeded = false;
+        if (selectedCv != null && activeJobs.Count > 0)
+        {
+            var parser = await _context.CvParsers
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.CvId == selectedCv.Id, cancellationToken);
+
+            StructuredCvDataDto? structuredCvData = null;
+            if (parser != null && !string.IsNullOrWhiteSpace(parser.ParsedDataJson))
             {
-                var (score, explanation, matchedSkills, missingSkills) = CalculateMatchScore(candidate, j);
-                return new
+                try
                 {
-                    Job = j,
-                    Score = score,
-                    Explanation = explanation,
-                    MatchedSkills = matchedSkills,
-                    MissingSkills = missingSkills
-                };
-            })
+                    structuredCvData = JsonSerializer.Deserialize<StructuredCvDataDto>(parser.ParsedDataJson);
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogWarning(ex, "Failed to deserialize parsed CV JSON for job suggestions. CvId={CvId}", selectedCv.Id);
+                }
+            }
+
+            if (structuredCvData != null)
+            {
+                try
+                {
+                    var cvSource = AiMatchingMapper.ResolveCvSource(selectedCv, isProfileFallback: false);
+                    var cvPages = AiMatchingMapper.ToAiCvPages(structuredCvData, cvSource);
+                    // Strip PII before sending CV to AI recommendation engine
+                    var sanitizedCv = AiMatchingMapper.ToAiStructuredCv(structuredCvData) with
+                    {
+                        FullName = null,
+                        Email = null,
+                        Phone = null
+                    };
+
+                    var jobLookup = activeJobs.ToDictionary(j => j.Id.ToString("D"), j => j, StringComparer.OrdinalIgnoreCase);
+                    var aiResults = new Dictionary<string, AiMatchResultDto>(StringComparer.OrdinalIgnoreCase);
+                    var allBatchesSucceeded = true;
+
+                    foreach (var batch in activeJobs.Chunk(MaxAiRankingBatchSize))
+                    {
+                        var recommendRequest = new AiJobRecommendRequest(
+                            Cv: sanitizedCv,
+                            Jobs: batch.Select(j => new AiJobRecommendItemDto(
+                                JobId: j.Id.ToString("D"),
+                                Job: AiMatchingMapper.ToAiStructuredJob(j))).ToList(),
+                            CvSource: cvSource,
+                            CvPages: cvPages);
+
+                        var aiResult = await _aiMatchingClient.RecommendJobsAsync(
+                            recommendRequest,
+                            cancellationToken: cancellationToken);
+
+                        if (!aiResult.IsSuccess || aiResult.Data is null)
+                        {
+                            _logger.LogWarning(
+                                "AI job recommendation batch failed; falling back to rule-based scoring. CvId={CvId}, Reason={Reason}",
+                                selectedCv.Id,
+                                aiResult.ErrorMessage ?? "AI service returned failure or null data");
+                            allBatchesSucceeded = false;
+                            break;
+                        }
+
+                        foreach (var item in aiResult.Data.RecommendedJobs)
+                        {
+                            if (!string.IsNullOrWhiteSpace(item.JobId) && jobLookup.ContainsKey(item.JobId))
+                            {
+                                aiResults[item.JobId] = item.MatchResult;
+                            }
+                        }
+                    }
+
+                    if (allBatchesSucceeded && aiResults.Count == activeJobs.Count)
+                    {
+                        foreach (var job in activeJobs)
+                        {
+                            var match = aiResults[job.Id.ToString("D")];
+                            var explanation = !string.IsNullOrWhiteSpace(match.MatchExplanation)
+                                ? match.MatchExplanation
+                                : string.Join(" ", new[]
+                                {
+                                    match.ExperienceComparison,
+                                    match.EducationComparison
+                                }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+                            scoredJobs.Add((
+                                job,
+                                Math.Clamp(match.MatchScore, 0, 100),
+                                explanation,
+                                match.MatchedSkills ?? [],
+                                match.MissingSkills ?? [],
+                                true));
+                        }
+                        aiSucceeded = true;
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "AI job recommendation threw unexpectedly; falling back to rule-based scoring. CvId={CvId}",
+                        selectedCv.Id);
+                }
+            }
+        }
+
+        if (!aiSucceeded)
+        {
+            scoredJobs.Clear();
+            foreach (var job in activeJobs)
+            {
+                var (score, explanation, matchedSkills, missingSkills) = CalculateMatchScore(candidate, job);
+                scoredJobs.Add((job, score, explanation, matchedSkills, missingSkills, false));
+            }
+        }
+
+        var orderedJobs = scoredJobs
             .OrderByDescending(x => x.Score)
             .ThenByDescending(x => x.Job.CreatedAt)
             .ToList();
 
-        var totalCount = scoredJobs.Count;
+        var totalCount = orderedJobs.Count;
         var pageIndex = filter.PageIndex < 1 ? 1 : filter.PageIndex;
         var pageSize = filter.PageSize is < 1 or > 100 ? 10 : filter.PageSize;
 
-        var pagedItems = scoredJobs
+        var pagedItems = orderedJobs
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new JobSuggestionResponse(
@@ -421,7 +564,14 @@ public class ApplicationService : IApplicationService
                 x.Score,
                 x.Explanation,
                 x.MatchedSkills,
-                x.MissingSkills
+                x.MissingSkills,
+                IsAiRecommended: x.IsAiRecommended,
+                EmploymentTypeName: x.Job.EmploymentType?.Name,
+                ExperienceYearsMin: x.Job.ExperienceYearsMin,
+                ExperienceYearsMax: x.Job.ExperienceYearsMax,
+                CreatedAt: x.Job.CreatedAt,
+                CvId: selectedCv?.Id,
+                CvTitle: selectedCv?.Title
             ))
             .ToList();
 

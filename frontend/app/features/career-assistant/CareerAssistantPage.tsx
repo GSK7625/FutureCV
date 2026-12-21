@@ -11,7 +11,7 @@ import { useCandidateCvs } from "~/features/candidate/hooks/useCandidateCvs";
 import { useJobDetail } from "~/features/candidate/hooks/useJobDetail";
 import { usePreviewJobMatch } from "~/features/candidate/hooks/usePreviewJobMatch";
 import type { Job } from "~/features/candidate/types";
-import { useAuthStore } from "~/stores/useAuthStore";
+import { extractUserIdFromJwt, useAuthStore } from "~/stores/useAuthStore";
 import { useUIStore } from "~/stores/useUIStore";
 import { careerAssistantService } from "./careerAssistantService";
 import type { CareerConversationSummary, CareerIntent, CareerMessage } from "./chat";
@@ -23,7 +23,8 @@ import { JobPickerModal } from "./components/JobPickerModal";
 import { MatchInspectorPanel } from "./components/MatchInspectorPanel";
 
 export function CareerAssistantPage() {
-  const userId = useAuthStore((state) => state.user?.id) ?? "";
+  const userId = useAuthStore((state) => state.user?.id || extractUserIdFromJwt(state.accessToken));
+  const isAuthenticated = useAuthStore((state) => Boolean(state.user && state.accessToken));
   const showToast = useUIStore((s) => s.showToast);
   const queryClient = useQueryClient();
   const [params] = useSearchParams();
@@ -41,6 +42,7 @@ export function CareerAssistantPage() {
   const [actionError, setActionError] = useState("");
   const [suggestedFollowups, setSuggestedFollowups] = useState<string[]>([]);
   const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [streamingReply, setStreamingReply] = useState("");
   const [failedQuestion, setFailedQuestion] = useState<string | null>(null);
   const [failedIntent, setFailedIntent] = useState<CareerIntent | null>(null);
 
@@ -76,6 +78,7 @@ export function CareerAssistantPage() {
     setSuggestedFollowups([]);
     setSelectedIntent(null);
     setPendingQuestion(null);
+    setStreamingReply("");
     setFailedQuestion(null);
     setFailedIntent(null);
     setPageIndex(1);
@@ -116,7 +119,7 @@ export function CareerAssistantPage() {
   const conversationsQuery = useQuery({
     queryKey: ["career-assistant", "conversations", userId, pageIndex],
     queryFn: ({ signal }) => careerAssistantService.listConversations(pageIndex, 10, signal),
-    enabled: !!userId,
+    enabled: isAuthenticated,
   });
 
   const invalidateConversations = () => {
@@ -131,6 +134,7 @@ export function CareerAssistantPage() {
     setSuggestedFollowups([]);
     setSelectedIntent(null);
     setPendingQuestion(null);
+    setStreamingReply("");
     setFailedQuestion(null);
     setFailedIntent(null);
     setActionError("");
@@ -142,14 +146,31 @@ export function CareerAssistantPage() {
       abort.current?.abort();
       abort.current = new AbortController();
       setPendingQuestion(text);
+      setStreamingReply("");
       setFailedQuestion(null);
       setFailedIntent(null);
-      return careerAssistantService.chat(text, [], cvId, jobId, activeId, abort.current.signal, intent);
+      return careerAssistantService.chatStream(
+        text,
+        [],
+        cvId,
+        jobId,
+        activeId,
+        (delta) => {
+          if (!abort.current?.signal.aborted) {
+            setStreamingReply((prev) => prev + delta);
+          }
+        },
+        abort.current.signal,
+        intent,
+      );
     },
     onSuccess: (response, { text }) => {
-      if (abort.current?.signal.aborted || useAuthStore.getState().user?.id !== userId) return;
+      const authState = useAuthStore.getState();
+      const currentUserId = authState.user?.id || extractUserIdFromJwt(authState.accessToken);
+      if (abort.current?.signal.aborted || (userId && currentUserId !== userId)) return;
       const wasNewConversation = !activeId;
       setPendingQuestion(null);
+      setStreamingReply("");
       setFailedQuestion(null);
       setFailedIntent(null);
       setSelectedIntent(null);
@@ -167,6 +188,7 @@ export function CareerAssistantPage() {
     },
     onError: (_, { text, intent }) => {
       setPendingQuestion(null);
+      setStreamingReply("");
       setFailedQuestion(text);
       setFailedIntent(intent);
     },
@@ -442,6 +464,7 @@ export function CareerAssistantPage() {
             chatPending={chat.isPending}
             busy={busy}
             pendingQuestion={pendingQuestion}
+            streamingReply={streamingReply}
             chatError={chat.error}
             failedQuestion={failedQuestion}
             suggestedFollowups={suggestedFollowups}
