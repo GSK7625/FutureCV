@@ -186,6 +186,30 @@ public class AdminService : IAdminService
         return ServiceResult.Success(result);
     }
 
+    public async Task<ServiceResult<AdminCompanyProfileResponse>> GetCompanyByIdAsync(
+        Guid companyId, CancellationToken cancellationToken = default)
+    {
+        var company = await _context.Companies.AsNoTracking()
+            .FirstOrDefaultAsync(c => c.Id == companyId && !c.IsDeleted, cancellationToken);
+
+        if (company is null)
+            return ServiceResult.NotFound<AdminCompanyProfileResponse>("Company not found.");
+
+        var employer = await _context.Employers.AsNoTracking()
+            .Where(e => e.CompanyId == companyId && !e.IsDeleted)
+            .OrderBy(e => e.CreatedAt).ThenBy(e => e.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        var email = employer is null ? null
+            : await _identityService.GetUserEmailAsync(employer.UserId, cancellationToken);
+
+        return ServiceResult.Success(new AdminCompanyProfileResponse(
+            company.Id, employer?.UserId ?? Guid.Empty, company.Name, email ?? "",
+            employer?.Phone, company.WebsiteUrl, company.Address, company.Scale,
+            company.Industry, company.Description, company.LogoUrl,
+            company.VerifiedStatus.ToString(), company.CreatedAt, company.UpdatedAt,
+            company.TaxCode, company.VerifiedAt));
+    }
+
     public async Task<ServiceResult<AdminCompanyProfileResponse>> UpdateCompanyStatusAsync(
         Guid adminUserId, Guid companyId, UpdateCompanyStatusRequest request, string? ipAddress, CancellationToken cancellationToken = default)
     {

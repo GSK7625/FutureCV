@@ -48,6 +48,9 @@ public interface IJobService
         CancellationToken cancellationToken = default);
 
     // Admin endpoints
+    Task<ServiceResult<JobDetailResponse>> GetAdminJobByIdAsync(
+        Guid jobId, CancellationToken cancellationToken = default);
+
     Task<ServiceResult<PagedResult<JobListResponse>>> GetAdminJobsAsync(
         AdminJobFilterRequest filter, CancellationToken cancellationToken = default);
 

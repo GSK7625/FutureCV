@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/Button";
 import { Modal } from "~/components/ui/Modal";
 import { adminService } from "~/features/admin/services/adminService";
 import type { JobListResponse } from "~/features/admin/types";
+import { JobDetailsModal } from "~/features/admin/components/JobDetailsModal";
 
 export default function JobManagementPage() {
   const queryClient = useQueryClient();
@@ -16,7 +17,8 @@ export default function JobManagementPage() {
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [pageIndex, setPageIndex] = useState(1);
   const [moderateModalOpen, setModerateModalOpen] = useState(false);
-  const [selectedJob, setSelectedJob] = useState<JobListResponse | null>(null);
+  const [selectedJob, setSelectedJob] = useState<Pick<JobListResponse, "id" | "title"> | null>(null);
+  const [detailJobId, setDetailJobId] = useState<string | null>(null);
   const [moderateAction, setModerateAction] = useState<"approve" | "reject">("approve");
   const [moderateNote, setModerateNote] = useState("");
 
@@ -40,13 +42,14 @@ export default function JobManagementPage() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-job"] });
       setModerateModalOpen(false);
       setModerateNote("");
       setSelectedJob(null);
     },
   });
 
-  const handleModerate = (job: JobListResponse, action: "approve" | "reject") => {
+  const handleModerate = (job: Pick<JobListResponse, "id" | "title">, action: "approve" | "reject") => {
     setSelectedJob(job);
     setModerateAction(action);
     setModerateModalOpen(true);
@@ -64,6 +67,7 @@ export default function JobManagementPage() {
   const getStatusBadge = (status: string) => {
     const config: Record<string, { variant: "success" | "gold" | "danger" | "neutral"; label: string }> = {
       Active: { variant: "success", label: "Đang tuyển" },
+      Approved: { variant: "success", label: "Đã duyệt" },
       Pending: { variant: "gold", label: "Chờ duyệt" },
       Rejected: { variant: "danger", label: "Từ chối" },
       Closed: { variant: "neutral", label: "Đã đóng" },
@@ -234,6 +238,8 @@ export default function JobManagementPage() {
                             </>
                           )}
                           <button
+                            onClick={() => setDetailJobId(job.id)}
+                            aria-label={`Xem chi tiết tin ${job.title}`}
                             className="rounded-default p-2 text-ink-muted transition-colors hover:bg-surface-low hover:text-ink"
                             title="Xem chi tiết"
                           >
@@ -281,6 +287,12 @@ export default function JobManagementPage() {
           </Button>
         </div>
       </div>
+
+      <JobDetailsModal
+        jobId={detailJobId}
+        onClose={() => setDetailJobId(null)}
+        onModerate={(job, action) => { setDetailJobId(null); handleModerate(job, action); }}
+      />
 
       <Modal
         open={moderateModalOpen}

@@ -149,4 +149,6 @@ public sealed record AdminCompanyProfileResponse(
     string? LogoUrl,
     string Status,
     DateTime CreatedAt,
-    DateTime? UpdatedAt);
+    DateTime? UpdatedAt,
+    string? TaxCode = null,
+    DateTimeOffset? VerifiedAt = null);

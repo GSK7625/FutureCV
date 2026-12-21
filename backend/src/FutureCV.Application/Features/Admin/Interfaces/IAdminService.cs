@@ -18,6 +18,9 @@ public interface IAdminService
     Task<ServiceResult<PagedResult<AdminCompanyProfileResponse>>> GetCompaniesAsync(
         CompanyQueryFilter filter, CancellationToken cancellationToken = default);
 
+    Task<ServiceResult<AdminCompanyProfileResponse>> GetCompanyByIdAsync(
+        Guid companyId, CancellationToken cancellationToken = default);
+
     Task<ServiceResult<AdminCompanyProfileResponse>> UpdateCompanyStatusAsync(
         Guid adminUserId, Guid companyId, UpdateCompanyStatusRequest request, string? ipAddress, CancellationToken cancellationToken = default);
 

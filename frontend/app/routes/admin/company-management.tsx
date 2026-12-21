@@ -10,6 +10,7 @@ import { Modal } from "~/components/ui/Modal";
 import { CompanyLogo } from "~/components/shared/CompanyLogo";
 import { adminService } from "~/features/admin/services/adminService";
 import type { CompanyProfileResponse } from "~/features/admin/types";
+import { CompanyDetailsModal } from "~/features/admin/components/CompanyDetailsModal";
 
 export default function CompanyManagementPage() {
   const queryClient = useQueryClient();
@@ -20,6 +21,7 @@ export default function CompanyManagementPage() {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [selectedCompany, setSelectedCompany] = useState<CompanyProfileResponse | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [detailCompanyId, setDetailCompanyId] = useState<string | null>(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin-companies", searchQuery, selectedStatus, pageIndex],
@@ -36,6 +38,7 @@ export default function CompanyManagementPage() {
     mutationFn: (companyId: string) => adminService().approveCompany(companyId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-companies"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-company"] });
       setApproveModalOpen(false);
       setSelectedCompany(null);
     },
@@ -46,6 +49,7 @@ export default function CompanyManagementPage() {
       adminService().rejectCompany(params.companyId, params.reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin-companies"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-company"] });
       setRejectModalOpen(false);
       setRejectReason("");
       setSelectedCompany(null);
@@ -245,6 +249,8 @@ export default function CompanyManagementPage() {
                             </>
                           )}
                           <button
+                            onClick={() => setDetailCompanyId(company.id)}
+                            aria-label={`Xem chi tiết công ty ${company.companyName}`}
                             className="rounded-default p-2 text-ink-muted transition-colors hover:bg-surface-low hover:text-ink"
                             title="Xem chi tiết"
                           >
@@ -292,6 +298,13 @@ export default function CompanyManagementPage() {
           </Button>
         </div>
       </div>
+
+      <CompanyDetailsModal
+        companyId={detailCompanyId}
+        onClose={() => setDetailCompanyId(null)}
+        onApprove={(company) => { setDetailCompanyId(null); handleApprove(company); }}
+        onReject={(company) => { setDetailCompanyId(null); handleReject(company); }}
+      />
 
       <Modal
         open={approveModalOpen}

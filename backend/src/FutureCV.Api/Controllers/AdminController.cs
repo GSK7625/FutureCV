@@ -73,6 +73,15 @@ public class AdminController : ApiControllerBase
         return ToHttpResult(result);
     }
 
+    [HttpGet("companies/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(AdminCompanyProfileResponse))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetCompanyById(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _adminService.GetCompanyByIdAsync(id, cancellationToken);
+        return ToHttpResult(result);
+    }
+
     [HttpPut("companies/{id:guid}/status")]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(AdminCompanyProfileResponse))]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -138,6 +147,15 @@ public class AdminController : ApiControllerBase
         [FromQuery] AdminJobFilterRequest filter, CancellationToken cancellationToken)
     {
         var result = await _jobService.GetAdminJobsAsync(filter, cancellationToken);
+        return ToHttpResult(result);
+    }
+
+    [HttpGet("jobs/{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(JobDetailResponse))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetJobById(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await _jobService.GetAdminJobByIdAsync(id, cancellationToken);
         return ToHttpResult(result);
     }
 

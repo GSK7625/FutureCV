@@ -13,6 +13,7 @@ import type {
   AdminJobFilterRequest,
   ApproveJobRequest,
   AdminDashboardStatsResponse,
+  AdminJobDetailResponse,
 } from "../types";
 
 function buildQueryString(params: object): string {
@@ -49,6 +50,9 @@ export function adminService() {
       }),
 
     // Company Management
+    getCompany: (companyId: string) =>
+      fetcher<CompanyProfileResponse>(`/api/admin/companies/${companyId}`, { method: "GET", auth: true }),
+
     getCompanies: (filter: CompanyQueryFilter) =>
       fetcher<PagedResult<CompanyProfileResponse>>(
         `/api/admin/companies${buildQueryString(filter)}`,
@@ -83,6 +87,9 @@ export function adminService() {
       ),
 
     // Job Management
+    getJob: (jobId: string) =>
+      fetcher<AdminJobDetailResponse>(`/api/admin/jobs/${jobId}`, { method: "GET", auth: true }),
+
     getJobs: (filter: AdminJobFilterRequest) =>
       fetcher<PagedResult<JobListResponse>>(
         `/api/admin/jobs${buildQueryString(filter)}`,

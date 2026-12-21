@@ -73,7 +73,29 @@ export interface CompanyProfileResponse {
   logoUrl: string | null;
   status: string;
   createdAt: string;
-  updatedAt: string;
+  updatedAt: string | null;
+  taxCode?: string | null;
+  verifiedAt?: string | null;
+}
+
+export interface AdminJobDetailResponse extends Omit<JobListResponse, "companyName" | "companyLogoUrl" | "requiredSkills"> {
+  company: {
+    id: string;
+    name: string;
+    logoUrl: string | null;
+    address: string | null;
+    industry: string | null;
+    scale: string | null;
+    verifiedStatus: string;
+  };
+  postedById: string;
+  description: string;
+  requirements: string | null;
+  benefits: string | null;
+  updatedAt: string | null;
+  skills: { skillId: string; skillName: string; category: string | null; isRequired: boolean }[];
+  educationRequirementState?: string | null;
+  educationRequirement?: string | null;
 }
 
 export interface JobListResponse {

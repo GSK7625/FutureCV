@@ -540,6 +540,10 @@ public class JobService : IJobService
         return ServiceResult.Success(new PagedResult<JobListResponse>(items, totalCount, pageIndex, pageSize));
     }
 
+    public Task<ServiceResult<JobDetailResponse>> GetAdminJobByIdAsync(
+        Guid jobId, CancellationToken cancellationToken = default)
+        => GetJobDetailInternalAsync(jobId, cancellationToken);
+
     public async Task<ServiceResult<bool>> ModerateJobAsync(
         Guid adminUserId, Guid jobId, ApproveJobRequest request, CancellationToken cancellationToken = default)
     {
