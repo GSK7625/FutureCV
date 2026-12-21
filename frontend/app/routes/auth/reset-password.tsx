@@ -1,9 +1,14 @@
 import { ResetPasswordView } from "~/features/auth/components/ResetPasswordView";
 
-export function meta() {
-  return [{ title: "Đặt lại mật khẩu - FutureCV" }];
-}
-
 export default function ResetPasswordPage() {
-  return <ResetPasswordView />;
+  return (
+    <>
+      <title>Đặt lại mật khẩu - FutureCV</title>
+      <meta
+        name="description"
+        content="Thiết lập mật khẩu mới cho tài khoản FutureCV của bạn."
+      />
+      <ResetPasswordView />
+    </>
+  );
 }

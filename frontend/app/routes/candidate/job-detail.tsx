@@ -9,5 +9,14 @@ import { JobDetailView } from "~/features/candidate/components/job-detail/JobDet
 
 export default function JobDetailPage() {
   const { jobId = "" } = useParams();
-  return <JobDetailView jobId={jobId} />;
+  return (
+    <>
+      <title>Chi tiết việc làm - FutureCV</title>
+      <meta
+        name="description"
+        content="Xem mô tả công việc, yêu cầu ứng tuyển, phúc lợi và thông tin doanh nghiệp trên FutureCV."
+      />
+      <JobDetailView jobId={jobId} />
+    </>
+  );
 }

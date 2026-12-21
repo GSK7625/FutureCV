@@ -1,9 +1,14 @@
 import { JobManagementView } from "~/features/admin/components/JobManagementView";
 
-export function meta() {
-  return [{ title: "Quản lý tin tuyển dụng - FutureCV" }];
-}
-
 export default function JobManagementPage() {
-  return <JobManagementView />;
+  return (
+    <>
+      <title>Quản lý tin tuyển dụng - FutureCV</title>
+      <meta
+        name="description"
+        content="Kiểm duyệt và quản lý các tin tuyển dụng trên hệ thống FutureCV."
+      />
+      <JobManagementView />
+    </>
+  );
 }

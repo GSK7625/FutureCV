@@ -1,9 +1,14 @@
 import { HomeView } from "~/features/public/components/HomeView";
 
-export function meta() {
-  return [{ title: "Trang chủ - FutureCV" }];
-}
-
 export default function HomePage() {
-  return <HomeView />;
+  return (
+    <>
+      <title>Trang chủ - FutureCV</title>
+      <meta
+        name="description"
+        content="FutureCV: tìm kiếm việc làm phù hợp, tạo CV online chuyên nghiệp và tuyển dụng hiệu quả."
+      />
+      <HomeView />
+    </>
+  );
 }

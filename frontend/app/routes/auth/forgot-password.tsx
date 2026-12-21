@@ -1,9 +1,14 @@
 import { ForgotPasswordView } from "~/features/auth/components/ForgotPasswordView";
 
-export function meta() {
-  return [{ title: "Quên mật khẩu - FutureCV" }];
-}
-
 export default function ForgotPasswordPage() {
-  return <ForgotPasswordView />;
+  return (
+    <>
+      <title>Quên mật khẩu - FutureCV</title>
+      <meta
+        name="description"
+        content="Gửi yêu cầu đặt lại mật khẩu cho tài khoản FutureCV của bạn."
+      />
+      <ForgotPasswordView />
+    </>
+  );
 }

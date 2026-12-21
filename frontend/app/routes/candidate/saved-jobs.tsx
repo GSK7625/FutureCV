@@ -5,5 +5,14 @@
 import { SavedJobsView } from "~/features/candidate/components/saved-jobs/SavedJobsView";
 
 export default function CandidateSavedJobsPage() {
-  return <SavedJobsView />;
+  return (
+    <>
+      <title>Việc làm đã lưu - FutureCV</title>
+      <meta
+        name="description"
+        content="Xem lại danh sách các công việc yêu thích bạn đã lưu trên FutureCV."
+      />
+      <SavedJobsView />
+    </>
+  );
 }

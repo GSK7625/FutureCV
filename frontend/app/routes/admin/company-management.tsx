@@ -1,9 +1,14 @@
 import { CompanyManagementView } from "~/features/admin/components/CompanyManagementView";
 
-export function meta() {
-  return [{ title: "Quản lý công ty - FutureCV" }];
-}
-
 export default function CompanyManagementPage() {
-  return <CompanyManagementView />;
+  return (
+    <>
+      <title>Quản lý công ty - FutureCV</title>
+      <meta
+        name="description"
+        content="Xác thực và quản lý hồ sơ các doanh nghiệp trên hệ thống FutureCV."
+      />
+      <CompanyManagementView />
+    </>
+  );
 }

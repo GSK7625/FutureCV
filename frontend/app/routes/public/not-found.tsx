@@ -1,9 +1,14 @@
 import { NotFoundView } from "~/features/public/components/NotFoundView";
 
-export function meta() {
-  return [{ title: "Không tìm thấy trang - FutureCV" }];
-}
-
 export default function NotFoundPage() {
-  return <NotFoundView />;
+  return (
+    <>
+      <title>Không tìm thấy trang - FutureCV</title>
+      <meta
+        name="description"
+        content="Trang bạn tìm kiếm không tồn tại hoặc đã bị di chuyển trên FutureCV."
+      />
+      <NotFoundView />
+    </>
+  );
 }

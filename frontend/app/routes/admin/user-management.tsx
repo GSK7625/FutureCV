@@ -1,9 +1,14 @@
-﻿import { UserManagementView } from "~/features/admin/components/UserManagementView";
-
-export function meta() {
-  return [{ title: "Quản lý người dùng - FutureCV" }];
-}
+import { UserManagementView } from "~/features/admin/components/UserManagementView";
 
 export default function UserManagementPage() {
-  return <UserManagementView />;
+  return (
+    <>
+      <title>Quản lý người dùng - FutureCV</title>
+      <meta
+        name="description"
+        content="Quản lý tài khoản và phân quyền người dùng trên hệ thống FutureCV."
+      />
+      <UserManagementView />
+    </>
+  );
 }

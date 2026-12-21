@@ -1,9 +1,14 @@
 import { CvBuilderView } from "~/features/candidate/components/cv-builder/CvBuilderView";
 
-export function meta() {
-  return [{ title: "Tạo CV - FutureCV" }];
-}
-
 export default function CvBuilderPage() {
-  return <CvBuilderView />;
+  return (
+    <>
+      <title>Tạo CV - FutureCV</title>
+      <meta
+        name="description"
+        content="Biên tập CV trực tuyến chuẩn ATS và xuất file PDF nhanh chóng trên FutureCV."
+      />
+      <CvBuilderView />
+    </>
+  );
 }

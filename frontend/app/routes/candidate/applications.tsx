@@ -5,5 +5,14 @@
 import { ApplicationsView } from "~/features/candidate/components/applications/ApplicationsView";
 
 export default function CandidateApplicationsPage() {
-  return <ApplicationsView />;
+  return (
+    <>
+      <title>Việc làm đã ứng tuyển - FutureCV</title>
+      <meta
+        name="description"
+        content="Theo dõi danh sách và trạng thái các hồ sơ việc làm bạn đã ứng tuyển trên FutureCV."
+      />
+      <ApplicationsView />
+    </>
+  );
 }

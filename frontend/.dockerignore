@@ -11,3 +11,6 @@ coverage
 Docs
 test-results*
 Jenkinsfile
+.claude
+.agents
+.stitch

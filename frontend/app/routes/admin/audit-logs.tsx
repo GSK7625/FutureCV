@@ -1,9 +1,14 @@
 import { AuditLogsView } from "~/features/admin/components/AuditLogsView";
 
-export function meta() {
-  return [{ title: "Nhật ký hoạt động - FutureCV" }];
-}
-
 export default function AuditLogsPage() {
-  return <AuditLogsView />;
+  return (
+    <>
+      <title>Nhật ký hoạt động - FutureCV</title>
+      <meta
+        name="description"
+        content="Theo dõi nhật ký hoạt động và các thao tác quản trị trên hệ thống FutureCV."
+      />
+      <AuditLogsView />
+    </>
+  );
 }
