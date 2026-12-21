@@ -111,4 +111,61 @@ public class CareerAssistantHttpClientTests
         Assert.True(result.IsSuccess);
         Assert.Equal("Focus on Kubernetes", result.Data!.Reply);
     }
+
+    [Fact]
+    public async Task StreamChatAsync_ParsesMultipleDeltasAndDoneEvent()
+    {
+        var ssePayload =
+            "event: delta\n" +
+            "data: {\"delta\":\"Xin chào \"}\n\n" +
+            "event: delta\n" +
+            "data: {\"delta\":\"bạn nhé!\"}\n\n" +
+            "event: done\n" +
+            "data: {\"reply\":\"Xin chào bạn nhé!\",\"suggested_followups\":[\"Hỏi tiếp?\"]}\n\n";
+
+        var deltas = new List<string>();
+        var client = Client((request, _) =>
+        {
+            Assert.Equal("http://ai/api/v1/career/chat/stream", request.RequestUri!.ToString());
+            Assert.Equal("test-key", request.Headers.GetValues("X-Internal-API-Key").Single());
+            var response = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(ssePayload, System.Text.Encoding.UTF8, "text/event-stream")
+            };
+            return Task.FromResult(response);
+        });
+
+        var result = await client.StreamChatAsync(
+            new("Hi", [], new(null, null)),
+            d =>
+            {
+                deltas.Add(d);
+                return Task.CompletedTask;
+            });
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(["Xin chào ", "bạn nhé!"], deltas);
+        Assert.Equal("Xin chào bạn nhé!", result.Data!.Reply);
+        Assert.Equal("Hỏi tiếp?", Assert.Single(result.Data.SuggestedFollowups));
+    }
+
+    [Fact]
+    public async Task StreamChatAsync_HandlesErrorEventCleanly()
+    {
+        var ssePayload =
+            "event: error\n" +
+            "data: {\"error_code\":\"AI_PROVIDER_ERROR\",\"message\":\"sensitive upstream detail\"}\n\n";
+
+        var client = Client((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(ssePayload, System.Text.Encoding.UTF8, "text/event-stream")
+        }));
+
+        var result = await client.StreamChatAsync(
+            new("Hi", [], new(null, null)),
+            _ => Task.CompletedTask);
+
+        Assert.False(result.IsSuccess);
+        Assert.DoesNotContain("sensitive", result.ErrorMessage);
+    }
 }

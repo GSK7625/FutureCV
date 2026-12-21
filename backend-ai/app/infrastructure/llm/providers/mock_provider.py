@@ -1,5 +1,7 @@
 """Mock LLM provider for fast unit/integration testing and offline development."""
 
+import asyncio
+from collections.abc import AsyncIterator
 import re
 from typing import Any, TypeVar
 
@@ -89,6 +91,33 @@ class MockLlmProvider(LlmPort):
         return (
             "Chào bạn, tôi là FutureCV Career Assistant. Tôi sẵn sàng hỗ trợ giải đáp mọi thắc mắc sự nghiệp của bạn."
         )
+
+    async def stream_text(
+        self,
+        prompt: str,
+        system_prompt: str | None = None,
+        temperature: float = 0.3,
+    ) -> AsyncIterator[str]:
+        """Yield mock response text in word-boundary chunks to exercise SSE streaming."""
+        full_text = await self.generate_text(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            temperature=temperature,
+        )
+        if not full_text:
+            return
+        chunk_size = 32
+        idx = 0
+        length = len(full_text)
+        while idx < length:
+            end = min(idx + chunk_size, length)
+            if end < length:
+                space_pos = full_text.rfind(" ", idx, end)
+                if space_pos > idx:
+                    end = space_pos + 1
+            yield full_text[idx:end]
+            idx = end
+            await asyncio.sleep(0)
 
     @staticmethod
     def _generate_career_mock_reply(prompt: str) -> str:

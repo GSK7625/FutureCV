@@ -1,14 +1,18 @@
 """Career Assistant application service orchestrating conversational career guidance."""
 
+import asyncio
+from collections.abc import AsyncIterator
 import json
 import re
 import time
+from typing import Any
 
 from app.application.text_sanitization import sanitize_free_text
 from app.contracts.career import CareerAssistantRequest, CareerAssistantResponse, CareerCvEvaluation, ChatMessage
 from app.contracts.common import ResponseMeta
 from app.contracts.cv import StructuredCv
 from app.contracts.matching import MatchResult
+from app.core.exceptions import ProviderError, RateLimitExceededError
 from app.domain.matching.experience_match import calculate_total_experience_years
 from app.observability.logging import correlation_id_ctx, get_logger
 from app.ports.llm import LlmPort
@@ -37,6 +41,7 @@ _MATCH_SCORE_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FOLLOWUP_MARKER = "<<<FOLLOWUPS>>>"
 _FOLLOWUPS_BLOCK_RE = re.compile(
     r"<<<FOLLOWUPS>>>\s*(?P<payload>.*?)\s*<<<END FOLLOWUPS>>>",
     re.DOTALL,
@@ -68,6 +73,11 @@ _SKILL_GAP_RES: tuple[re.Pattern[str], ...] = (
         r"kỹ\s*năng\s+(?:\S+\s+){0,4}(?:cần\s*(?:bổ\s*sung|ưu\s*tiên|chuẩn\s*bị|cải\s*thiện)|ưu\s*tiên\s*học|cốt\s*lõi)",
         re.IGNORECASE,
     ),
+)
+
+_LEARNING_ROADMAP_RES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:nên|cần|muốn)\s+học\s+(?:\S+\s+){0,3}(?:gì|thêm)", re.IGNORECASE),
+    re.compile(r"học\s+(?:thêm\s+)?(?:những\s+)?gì(?:\s+(?:để|cho|trước))?", re.IGNORECASE),
 )
 
 _REFINEMENT_FOLLOWUP_KWS: tuple[str, ...] = (
@@ -126,8 +136,16 @@ def _classify_message_intent(message: str) -> str:
     if any(kw in lower for kw in summary_kws):
         return "rewrite_career_summary"
 
-    roadmap_kws = ("lộ trình", "roadmap", "học tập", "phát triển nghề nghiệp", "kế hoạch học", "học gì")
-    if any(kw in lower for kw in roadmap_kws):
+    roadmap_kws = (
+        "lộ trình",
+        "roadmap",
+        "học tập",
+        "phát triển nghề nghiệp",
+        "kế hoạch học",
+        "học gì",
+        "học thêm gì",
+    )
+    if any(kw in lower for kw in roadmap_kws) or any(pattern.search(lower) for pattern in _LEARNING_ROADMAP_RES):
         return "learning_roadmap"
 
     gap_kws = (
@@ -614,11 +632,11 @@ class CareerAssistantService:
     def __init__(self, llm: LlmPort) -> None:
         self.llm = llm
 
-    async def chat(self, req: CareerAssistantRequest) -> CareerAssistantResponse:
-        """Process candidate inquiry with minimal context and delimited conversation history."""
-        start_time = time.perf_counter()
-        correlation_id = correlation_id_ctx.get()
-
+    def _prepare_chat_prompt(
+        self,
+        req: CareerAssistantRequest,
+    ) -> tuple[str, str, bool, bool, MatchResult | None]:
+        """Build PII-minimized prompt and workflow metadata shared by chat and chat_stream."""
         # Build minimal career context (PII minimized: no candidate_id, full name, email, or phone;
         # free text is deterministically sanitized for email and phone redaction)
         context_parts: list[str] = []
@@ -723,15 +741,23 @@ class CareerAssistantService:
             chat_history_str=chat_history_str,
             user_message=sanitize_free_text(req.message),
         )
-
-        raw_llm_output = await self.llm.generate_text(
-            prompt=prompt,
-            system_prompt=CAREER_ASSISTANT_SYSTEM_PROMPT_V1,
-            temperature=0.4,
-        )
-        raw_reply, followups = _extract_reply_and_followups(raw_llm_output, intent, wants_english, req)
         has_cv_and_job = bool(req.context and req.context.cv is not None and req.context.job is not None)
         match_result = req.context.match_result if req.context else None
+        return prompt, intent, wants_english, has_cv_and_job, match_result
+
+    def _finalize_chat_response(
+        self,
+        raw_llm_output: str,
+        intent: str,
+        wants_english: bool,
+        has_cv_and_job: bool,
+        match_result: MatchResult | None,
+        req: CareerAssistantRequest,
+        start_time: float,
+        correlation_id: str,
+    ) -> CareerAssistantResponse:
+        """Apply follow-up extraction, score guardrail, logging, and metadata wrapping."""
+        raw_reply, followups = _extract_reply_and_followups(raw_llm_output, intent, wants_english, req)
         reply = _enforce_match_score_guardrail(raw_reply, match_result, has_cv_and_job)
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
@@ -758,3 +784,108 @@ class CareerAssistantService:
             suggested_followups=followups,
             meta=meta,
         )
+
+    async def chat(self, req: CareerAssistantRequest) -> CareerAssistantResponse:
+        """Process candidate inquiry with minimal context and delimited conversation history."""
+        start_time = time.perf_counter()
+        correlation_id = correlation_id_ctx.get()
+
+        prompt, intent, wants_english, has_cv_and_job, match_result = self._prepare_chat_prompt(req)
+        raw_llm_output = await self.llm.generate_text(
+            prompt=prompt,
+            system_prompt=CAREER_ASSISTANT_SYSTEM_PROMPT_V1,
+            temperature=0.4,
+        )
+        return self._finalize_chat_response(
+            raw_llm_output=raw_llm_output,
+            intent=intent,
+            wants_english=wants_english,
+            has_cv_and_job=has_cv_and_job,
+            match_result=match_result,
+            req=req,
+            start_time=start_time,
+            correlation_id=correlation_id,
+        )
+
+    async def chat_stream(self, req: CareerAssistantRequest) -> AsyncIterator[dict[str, Any]]:
+        """Stream candidate career counseling deltas while holding back <<<FOLLOWUPS>>> metadata."""
+        start_time = time.perf_counter()
+        correlation_id = correlation_id_ctx.get()
+
+        prompt, intent, wants_english, has_cv_and_job, match_result = self._prepare_chat_prompt(req)
+        raw_parts: list[str] = []
+        pending = ""
+        in_followups = False
+        marker_len = len(_FOLLOWUP_MARKER)
+
+        try:
+            async for chunk in self.llm.stream_text(
+                prompt=prompt,
+                system_prompt=CAREER_ASSISTANT_SYSTEM_PROMPT_V1,
+                temperature=0.4,
+            ):
+                if not chunk:
+                    continue
+                raw_parts.append(chunk)
+                if in_followups:
+                    continue
+
+                pending += chunk
+                marker_idx = pending.find(_FOLLOWUP_MARKER)
+                if marker_idx != -1:
+                    before = pending[:marker_idx]
+                    if before:
+                        yield {"event": "delta", "data": {"delta": before}}
+                    in_followups = True
+                    pending = ""
+                elif len(pending) > marker_len:
+                    emit = pending[:-marker_len]
+                    pending = pending[-marker_len:]
+                    if emit:
+                        yield {"event": "delta", "data": {"delta": emit}}
+
+            if not in_followups and pending:
+                safe_tail = _STRAY_FOLLOWUPS_RE.sub("", pending)
+                if safe_tail:
+                    yield {"event": "delta", "data": {"delta": safe_tail}}
+
+            response = self._finalize_chat_response(
+                raw_llm_output="".join(raw_parts),
+                intent=intent,
+                wants_english=wants_english,
+                has_cv_and_job=has_cv_and_job,
+                match_result=match_result,
+                req=req,
+                start_time=start_time,
+                correlation_id=correlation_id,
+            )
+            yield {"event": "done", "data": response.model_dump(mode="json")}
+        except asyncio.CancelledError:
+            raise
+        except RateLimitExceededError as exc:
+            logger.warning("Career assistant stream rate limited: %s", exc.__class__.__name__)
+            yield {
+                "event": "error",
+                "data": {
+                    "error_code": "RATE_LIMIT_EXCEEDED",
+                    "message": "Career assistant is temporarily rate limited. Please try again shortly.",
+                },
+            }
+        except ProviderError as exc:
+            logger.warning("Career assistant stream provider error: %s", exc.__class__.__name__)
+            yield {
+                "event": "error",
+                "data": {
+                    "error_code": "AI_PROVIDER_ERROR",
+                    "message": "Career assistant provider failed to stream response.",
+                },
+            }
+        except Exception as exc:
+            logger.error("Unexpected error during career assistant stream: %s", exc.__class__.__name__)
+            yield {
+                "event": "error",
+                "data": {
+                    "error_code": "INTERNAL_ERROR",
+                    "message": "Unexpected error while streaming career assistant response.",
+                },
+            }
