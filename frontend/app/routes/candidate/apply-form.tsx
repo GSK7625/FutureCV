@@ -12,5 +12,14 @@ export const clientLoader = ({ request }: ClientLoaderFunctionArgs) => {
 
 export default function ApplyFormPage() {
   const { jobId = "" } = useParams();
-  return <ApplyFormView jobId={jobId} />;
+  return (
+    <>
+      <title>Ứng tuyển việc làm - FutureCV</title>
+      <meta
+        name="description"
+        content="Gửi hồ sơ ứng tuyển và chọn CV phù hợp cho vị trí tuyển dụng trên FutureCV."
+      />
+      <ApplyFormView jobId={jobId} />
+    </>
+  );
 }

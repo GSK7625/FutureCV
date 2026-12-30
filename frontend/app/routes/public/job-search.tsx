@@ -7,5 +7,14 @@
 import { JobListView } from "~/features/candidate/components/job-list/JobListView";
 
 export default function JobListPage() {
-  return <JobListView />;
+  return (
+    <>
+      <title>Tìm việc làm - FutureCV</title>
+      <meta
+        name="description"
+        content="Tìm kiếm và lọc hàng nghìn cơ hội việc làm phù hợp theo ngành nghề, địa điểm và mức lương trên FutureCV."
+      />
+      <JobListView />
+    </>
+  );
 }

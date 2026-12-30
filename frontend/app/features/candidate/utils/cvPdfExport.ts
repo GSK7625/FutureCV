@@ -91,3 +91,100 @@ export async function generateCvPdf(
 
   return { blob, file, pdf };
 }
+
+/**
+ * Fallback: mở hộp thoại In qua iframe cách ly chỉ chứa tờ CV chuẩn A4.
+ */
+export function printCvViaIframe(paperEl: HTMLElement, filename: string): void {
+  const oldIframe = document.getElementById("cv-builder-print-iframe");
+  if (oldIframe) {
+    oldIframe.remove();
+  }
+
+  const iframe = document.createElement("iframe");
+  iframe.id = "cv-builder-print-iframe";
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "none";
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc) {
+    iframe.remove();
+    window.print();
+    return;
+  }
+
+  const styleTags = Array.from(
+    document.querySelectorAll('link[rel="stylesheet"], style')
+  )
+    .map((el) => el.outerHTML)
+    .join("\n");
+
+  doc.open();
+  doc.write(`
+      <!DOCTYPE html>
+      <html lang="vi">
+        <head>
+          <meta charset="utf-8" />
+          <title>${filename}</title>
+          ${styleTags}
+          <style>
+            @page {
+              size: A4 portrait;
+              margin: 8mm 0;
+            }
+            *, *::before, *::after {
+              box-sizing: border-box;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+              color-adjust: exact !important;
+            }
+            html, body {
+              margin: 0 !important;
+              padding: 0 !important;
+              background: #ffffff !important;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+            .print-paper-wrapper {
+              width: 100%;
+              max-width: 680px;
+              margin: 0 auto;
+              padding: 8mm 10mm;
+              background: #ffffff;
+            }
+            #cv-preview-paper {
+              box-shadow: none !important;
+              border-left: none !important;
+              border-right: none !important;
+              border-bottom: none !important;
+              width: 100% !important;
+              max-width: 100% !important;
+              padding: 0 !important;
+            }
+            .no-print, [data-no-print="true"] {
+              display: none !important;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="print-paper-wrapper">
+            ${paperEl.outerHTML}
+          </div>
+        </body>
+      </html>
+    `);
+  doc.close();
+
+  setTimeout(() => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      iframe.remove();
+    }, 2000);
+  }, 300);
+}

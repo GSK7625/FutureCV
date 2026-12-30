@@ -6,5 +6,14 @@
 import { CvManagementView } from "~/features/candidate/components/cv-management/CvManagementView";
 
 export default function MyCvsPage() {
-  return <CvManagementView />;
+  return (
+    <>
+      <title>Quản lý CV - FutureCV</title>
+      <meta
+        name="description"
+        content="Quản lý kho hồ sơ CV cá nhân và chọn CV mặc định để ứng tuyển trên FutureCV."
+      />
+      <CvManagementView />
+    </>
+  );
 }
